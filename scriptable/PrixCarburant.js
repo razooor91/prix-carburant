@@ -1,4 +1,4 @@
-// Widget iPhone « Prix Carburant » — à utiliser avec l'app gratuite Scriptable (App Store).
+// Widget iPhone « Gazolinao » — à utiliser avec l'app gratuite Scriptable (App Store).
 // Paramètre du widget (optionnel) : carburant[,rayon_km]   ex. :  gazole   |   e10,8   |   sp98,15
 // Carburants : gazole, e10, sp95, sp98, e85, gplc
 const SITE_URL = "https://razooor91.github.io/prix-carburant/"; // PWA ouverte au toucher du widget

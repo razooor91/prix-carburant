@@ -1,6 +1,6 @@
 {
-  "name": "Prix Carburant",
-  "short_name": "Carburant",
+  "name": "Gazolinao",
+  "short_name": "Gazolinao",
   "description": "Les carburants les moins chers autour de vous",
   "lang": "fr",
   "start_url": "./?source=pwa",

@@ -1,4 +1,4 @@
-# ⛽ Prix Carburant
+# ⛽ Gazolinao
 
 Carte interactive + liste des carburants les moins chers autour de vous.
 Données officielles : [prix-carburants.gouv.fr](https://www.prix-carburants.gouv.fr/) via l'API ouverte
@@ -30,7 +30,7 @@ Safari → ouvrir le site → **Partager → Sur l'écran d'accueil**.
 ## Widget iPhone
 Une PWA ne peut pas créer de widget iOS (limite d'Apple : il faut une app native, WidgetKit).
 Solution sans compte développeur : l'app gratuite **Scriptable**.
-1. Installer *Scriptable* (App Store) → `+` → coller `scriptable/PrixCarburant.js`, nommer « Carburant ».
+1. Installer *Scriptable* (App Store) → `+` → coller `scriptable/PrixCarburant.js`, nommer « Gazolinao ».
 2. Remplacer `SITE_URL` par l'adresse de votre PWA.
 3. Écran d'accueil → appui long → `+` → Scriptable → choisir le widget → *Modifier* :
    Script = Carburant, **When Interacting = Run Script**, Parameter = `gazole` (ou `e10,8`…).

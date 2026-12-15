@@ -225,3 +225,7 @@ button,input,select{font-family:inherit}
 .tripc span{flex:1;background:var(--bg);border-radius:10px;padding:8px;text-align:center}
 .tripc small{display:block;color:var(--muted);font-size:11px}
 .tripc b{font-size:17px}
+
+.carbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 12px 0}
+.carlbl{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;width:100%}
+.carbar .chip{flex:0 0 auto}

@@ -616,24 +616,27 @@ const syncTop = () => document.documentElement.style.setProperty('--top-h', $('#
 new ResizeObserver(syncTop).observe($('#top'));
 
 const fuelsEl = $('#fuels');
-function renderChips() {
+let renderChips = function () {
   fuelsEl.innerHTML = FUELS.map(([k, n]) => `<button class="chip" role="radio" data-k="${k}" aria-checked="${k === state.fuel}">${k === state.fav ? '★ ' : ''}${n}</button>`).join('')
-    + state.cars.map((c, i) => `<button class="chip carchip${i === state.car ? ' on' : ''}" data-car="${i}" title="${i === state.car ? 'Modifier ce véhicule' : 'Utiliser ce véhicule'}">🚗 ${esc(c.name)}${i === state.car && litres() ? ' · ' + litres() + ' L' : ''}</button>`).join('')
-    + (state.cars.length < 2 ? `<button class="chip tankbtn" id="tankBtn" title="Ajouter un véhicule">🚗 ${state.cars.length ? '＋ 2ᵉ véhicule' : 'Mon véhicule'}</button>` : '')
     + `<button class="chip favbtn" id="favBtn" aria-label="Définir comme carburant prioritaire" title="Définir ce carburant comme prioritaire">${state.fav === state.fuel ? '★ Prioritaire' : '☆ Prioritaire'}</button>`;
 }
+function renderCars() {
+  $('#carbar').innerHTML = '<span class="carlbl">Mon véhicule</span>'     + state.cars.map((c, i) => `<button class="chip carchip${i === state.car ? ' on' : ''}" data-car="${i}" title="${i === state.car ? 'Modifier ce véhicule' : 'Utiliser ce véhicule'}">🚗 ${esc(c.name)}${i === state.car && litres() ? ' · ' + litres() + ' L' : ''}</button>`).join('')
+    + (state.cars.length < 2 ? `<button class="chip tankbtn" id="tankBtn" title="Ajouter un véhicule">🚗 ${state.cars.length ? '＋ 2ᵉ véhicule' : '＋ Ajouter mon véhicule'}</button>` : '');
+}
+const _rc = renderChips; renderChips = function () { _rc(); renderCars(); };
 renderChips();
-fuelsEl.addEventListener('click', e => {
+$('#carbar').addEventListener('click', e => {
   if (e.target.closest('#tankBtn')) return openCar(state.cars.length);
-  const cc = e.target.closest('[data-car]');
-  if (cc) {
-    const i = +cc.dataset.car;
-    if (i === state.car) return openCar(i);
-    state.car = i; store.set('car', i);
-    const c = activeCar(); if (c && FUELS.some(f => f[0] === c.fuel)) { state.fuel = c.fuel; store.set('fuel', c.fuel); }
-    renderChips(); toast(`Véhicule : ${c.name}`);
-    return state.mode === 'near' ? load() : state.mode === 'fav' ? loadFavs() : applyCorridor(false);
-  }
+  const cc = e.target.closest('[data-car]'); if (!cc) return;
+  const i = +cc.dataset.car;
+  if (i === state.car) return openCar(i);
+  state.car = i; store.set('car', i);
+  const c = activeCar(); if (c && FUELS.some(f => f[0] === c.fuel)) { state.fuel = c.fuel; store.set('fuel', c.fuel); }
+  renderChips(); toast(`Véhicule : ${c.name}`);
+  return state.mode === 'near' ? load() : state.mode === 'fav' ? loadFavs() : applyCorridor(false);
+});
+fuelsEl.addEventListener('click', e => {
   if (e.target.closest('#favBtn')) {
     state.fav = state.fav === state.fuel ? null : state.fuel;
     store.set('fav', state.fav); renderChips();

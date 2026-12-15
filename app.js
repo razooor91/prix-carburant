@@ -49,7 +49,11 @@ const state = {
   radius: store.get('radius', 10), corridor: store.get('corridor', 3), sort: store.get('sort', 'price'),
   center: store.get('center', { lat: 48.8566, lon: 2.3522, label: 'Paris' }),
   near: [], rt: null, activeId: null,
-  A: store.get('A', null), B: store.get('B', null)
+  A: store.get('A', null), B: store.get('B', null),
+  tank: store.get('tank', null),            // { cap: litres, level: % restant }
+  favs: store.get('favs', {}),              // stations favorites { id: {id, adresse, ville, lat, lon} }
+  hist: store.get('hist', {}),              // historique local des prix { id: [{d:'AAAA-MM-JJ', gazole:..}] }
+  favList: [], follow: false, paused: false
 };
 if (qs.get('mode') === 'route') state.mode = 'route';
 
@@ -140,7 +144,7 @@ async function load() {
     enrich(s, f); s.dist = km(lat, lon, s.geom.lat, s.geom.lon); return s;
   }).sort((a, b) => a.price - b.price).slice(0, 100);
   state.activeId = null;
-  render(true);
+  render(!state.follow);
 }
 function skeleton(msg) { $('#list').innerHTML = '<li class="skeleton"></li>'.repeat(4); $('#count').textContent = msg; }
 function fail(retry) {
@@ -263,7 +267,70 @@ function drawRoute() {
 }
 
 /* ---------- Rendu ---------- */
-const cur = () => state.mode === 'near' ? state.near : (state.rt ? state.rt.stations : []);
+const cur = () => state.mode === 'near' ? state.near : state.mode === 'fav' ? state.favList : (state.rt ? state.rt.stations : []);
+const isFav = id => !!state.favs[id];
+const litres = () => state.tank ? Math.max(0, Math.round(state.tank.cap * (1 - state.tank.level / 100) * 10) / 10) : 0;
+const eur2 = n => n.toFixed(2).replace('.', ',');
+const today = () => new Date().toISOString().slice(0, 10);
+
+/* ---------- Favoris + historique local des prix ---------- */
+function recordHist(rows) {
+  const d = today();
+  rows.forEach(s => {
+    if (!isFav(s.id)) return;
+    const snap = { d }; FUELS.forEach(([k]) => { if (s[k + '_prix'] != null) snap[k] = s[k + '_prix']; });
+    const h = state.hist[s.id] || (state.hist[s.id] = []);
+    if (h.length && h[h.length - 1].d === d) h[h.length - 1] = snap; else h.push(snap);
+    if (h.length > 120) h.splice(0, h.length - 120);
+  });
+  store.set('hist', state.hist);
+}
+function trendOf(s) {
+  const pts = (state.hist[s.id] || []).filter(e => e[state.fuel] != null).map(e => [e.d, e[state.fuel]]);
+  if (pts.length < 2) return null;
+  const days = Math.max(1, Math.round((new Date(today()) - new Date(pts[0][0])) / 864e5));
+  return { pts, days, delta: (pts[pts.length - 1][1] - pts[0][1]) * 100 };
+}
+function spark(pts) {
+  const v = pts.map(p => p[1]), lo = Math.min(...v), hi = Math.max(...v), W = 84, H = 26;
+  const xy = pts.map((p, i) => `${(i / (pts.length - 1) * (W - 4) + 2).toFixed(1)},${(H - 3 - (hi === lo ? .5 : (p[1] - lo) / (hi - lo)) * (H - 6)).toFixed(1)}`).join(' ');
+  const down = v[v.length - 1] <= v[0];
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><polyline points="${xy}" fill="none" stroke="${down ? '#16a34a' : '#dc2626'}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+async function loadFavs() {
+  const ids = Object.keys(state.favs);
+  if (!ids.length) { state.favList = []; render(true); return; }
+  skeleton('Chargement…');
+  const f = state.fuel;
+  let rows;
+  try {
+    const p = new URLSearchParams({ select: FIELDS, limit: 100, where: ids.slice(0, 100).map(i => `id=${+i}`).join(' or ') });
+    rows = (await getJSON(`${API}records?${p}`)).results;
+  } catch {
+    const cached = await idb.get('all');
+    if (cached) { rows = cached.data.filter(s => state.favs[s.id]); toast('Hors ligne : prix du ' + new Date(cached.t).toLocaleDateString('fr-FR')); }
+  }
+  if (state.mode !== 'fav') return;
+  if (!rows) { fail(loadFavs); return; }
+  recordHist(rows);
+  state.favMissing = rows.filter(s => s[f + '_prix'] == null).length;
+  state.favList = rows.filter(s => s.geom && s[f + '_prix'] != null).map(s => {
+    enrich(s, f); s.dist = km(state.center.lat, state.center.lon, s.geom.lat, s.geom.lon); return s;
+  });
+  state.activeId = null;
+  render(true);
+}
+function toggleFav(id) {
+  const s = cur().find(x => x.id === id) || state.favList.find(x => x.id === id);
+  if (isFav(id)) { delete state.favs[id]; toast('Station retirée des favoris'); }
+  else if (s) {
+    state.favs[id] = { id, adresse: s.adresse, ville: s.ville, lat: s.geom.lat, lon: s.geom.lon };
+    recordHist([s]); toast('Station ajoutée aux favoris ★');
+  }
+  store.set('favs', state.favs);
+  if (state.mode === 'fav') { state.favList = state.favList.filter(x => isFav(x.id)); if (state.activeId === id) state.activeId = null; }
+  render(false);
+}
 function sorted() {
   const a = [...cur()], by = state.mode === 'route' ? 'along' : 'dist';
   a.sort(state.sort === 'price' ? (x, y) => x.price - y.price || x[by] - y[by] : (x, y) => x[by] - y[by]);
@@ -287,11 +354,12 @@ function dirLink(s) {
   return apple ? `https://maps.apple.com/?daddr=${st}&dirflg=d` : `https://www.google.com/maps/dir/?api=1&destination=${st}`;
 }
 function render(fit) {
-  const isRoute = state.mode === 'route', all = cur(), list = sorted().slice(0, 250), label = fuelLabel();
+  const isRoute = state.mode === 'route', isFavs = state.mode === 'fav', all = cur(), list = sorted().slice(0, 250), label = fuelLabel(), L50 = litres();
   if (isRoute && !state.rt) { markers.clearLayers(); return; }
-  $('#count').textContent = all.length ? `${all.length} station${all.length > 1 ? 's' : ''}` : 'Aucune station';
+  $('#count').textContent = isFavs ? (all.length ? `${all.length} favori${all.length > 1 ? 's' : ''}` : 'Aucun favori') : (all.length ? `${all.length} station${all.length > 1 ? 's' : ''}` : 'Aucune station');
   $('#where').textContent = isRoute
     ? `${label} · ${state.rt.a.label.split(',')[0]} → ${state.rt.b.label.split(',')[0]} · ${Math.round(state.rt.dist)} km · ${dur(state.rt.dur)}`
+    : isFavs ? `${label} · vos stations favorites${state.favMissing ? ` · ${state.favMissing} sans ce carburant` : ''}`
     : `${label} · autour de ${state.center.label || 'ma position'} · ${state.radius} km`;
   $('#sort').textContent = state.sort === 'price' ? '↑ Prix' : (isRoute ? '↑ Sur la route' : '↑ Distance');
   const prices = all.map(s => s.price), min = Math.min(...prices), max = Math.max(...prices);
@@ -302,9 +370,9 @@ function render(fit) {
   if (all.length > 1) {
     stats.hidden = false;
     stats.innerHTML = `<div class="stat min"><small>Moins cher</small><b>${fmt(min)}</b></div><div class="stat"><small>Moyenne</small><b>${fmt(avg)}</b></div><div class="stat"><small>Plus cher</small><b>${fmt(max)}</b></div>`;
-    const eco = (avg - min) * 50;
+    const eco = (avg - min) * (L50 || 50);
     saving.hidden = eco < 0.5;
-    saving.textContent = `Jusqu'à ${eco.toFixed(2).replace('.', ',')} € d'économie sur un plein de 50 L`;
+    saving.textContent = L50 ? `Jusqu'à ${eur2(eco)} € d'économie sur votre plein de ${L50} L` : `Jusqu'à ${eur2(eco)} € d'économie sur un plein de 50 L`;
   } else { stats.hidden = true; saving.hidden = true; }
 
   markers.clearLayers();
@@ -313,7 +381,7 @@ function render(fit) {
     const isBest = s === best, rank = rankOf.get(s.id);
     const icon = L.divIcon({
       className: '', iconSize: [0, 0],
-      html: `<div class="pin${isBest ? ' best' : ''}${rank < 15 ? ' lead' : ''}${s.id === state.activeId ? ' sel' : ''}" style="--c:${colorFor(s.price, min, max)}">${isBest ? '★ ' : ''}${fmt(s.price)}</div>`
+      html: `<div class="pin${isBest ? ' best' : ''}${rank < 15 ? ' lead' : ''}${s.id === state.activeId ? ' sel' : ''}" style="--c:${colorFor(s.price, min, max)}">${isFav(s.id) ? '★ ' : ''}${fmt(s.price)}</div>`
     });
     L.marker([s.geom.lat, s.geom.lon], { icon, zIndexOffset: s.id === state.activeId ? 2000 : isBest ? 1000 : (500 - rank), keyboard: false }).on('click', () => select(s.id, true)).addTo(markers);
   });
@@ -323,13 +391,18 @@ function render(fit) {
     const where = isRoute
       ? `<span class="tag km">km ${Math.round(s.along)}</span><span class="tag">${s.dist < .15 ? 'sur la route' : 'à ' + dkm(s.dist) + ' km'}</span>`
       : `<span class="tag km">${dkm(s.dist)} km</span>`;
-    const d = (s.price - avg) * 100;
-    const delta = Math.abs(d) < 0.05 ? '' : `<small class="${d < 0 ? 't-good' : 't-bad'}">${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(1).replace('.', ',')} c vs moy.</small>`;
+    const d = (s.price - avg) * 100, tr = isFavs ? trendOf(s) : null;
+    let delta = Math.abs(d) < 0.05 ? '' : `<small class="${d < 0 ? 't-good' : 't-bad'}">${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(1).replace('.', ',')} c vs moy.</small>`;
+    if (L50) {
+      const e = (s.price - avg) * L50;
+      delta = `<small class="plein">${eur2(s.price * L50)} € le plein</small>` + (Math.abs(e) < 0.05 ? '' : `<small class="${e < 0 ? 't-good' : 't-bad'}">${e < 0 ? '−' : '+'}${eur2(Math.abs(e))} € vs moy.</small>`);
+    }
+    if (isFavs) delta += tr ? `<small class="${tr.delta <= 0 ? 't-good' : 't-bad'}">${tr.delta <= 0 ? '↓' : '↑'} ${Math.abs(tr.delta).toFixed(1).replace('.', ',')} c en ${tr.days} j</small>` : '<small class="muted">suivi depuis aujourd’hui</small>';
     const head = `${badge(br)}
-      <div class="info"><b>${br || title(s.adresse)}</b><span class="addr">${br ? `${title(s.adresse)}, ${title(s.ville)}` : title(s.ville)}</span>
+      <div class="info"><b>${isFav(s.id) ? '<span class="fstar">★</span> ' : ''}${br || title(s.adresse)}</b><span class="addr">${br ? `${title(s.adresse)}, ${title(s.ville)}` : title(s.ville)}</span>
         <div class="meta">${s === best ? '<span class="tag best">Meilleur prix</span>' : ''}${where}${u && u.old ? `<span class="tag stale">${u.t}</span>` : ''}</div></div>
       <div class="price"><strong class="t-${tier}">${fmt(s.price)}<i>€</i></strong>${delta}</div>`;
-    const go = `<a class="go" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Y aller'}</a>`;
+    const go = `<div class="actions"><button class="favstar${isFav(s.id) ? ' on' : ''}" data-fav="${s.id}" aria-label="Favori" title="${isFav(s.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${isFav(s.id) ? '★' : '☆'}</button><a class="go" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Y aller'}</a></div>`;
     return { u, head, go };
   };
   $('#list').innerHTML = list.length ? list.map(s => {
@@ -339,20 +412,23 @@ function render(fit) {
     return `<li class="card${s === best ? ' best' : ''}${s.id === state.activeId ? ' active' : ''}${s.id === state.activeId && !state.fromMap ? ' open' : ''}" data-id="${s.id}">
       ${head}
       <div class="detail"><table>${row(FUELS.find(f => f[0] === state.fuel))}</table>${others ? `<details><summary>Autres carburants</summary><table>${others}</table></details>` : ''}
+        ${(() => { const t = trendOf(s); return t ? `<div class="trend">${spark(t.pts)}<span>Évolution sur ${t.days} j (relevés de cet appareil)</span></div>` : ''; })()}
         <div class="note">${u ? 'Prix relevé ' + u.t : ''}${s.horaires_automate_24_24 === 'Oui' ? ' · Automate 24h/24' : ''}</div>${go}</div>
     </li>`;
-  }).join('') : `<li class="empty">${isRoute ? 'Aucune station sur ce trajet.<br>Élargissez la distance max.' : 'Aucune station dans ce rayon.<br>Essayez un rayon plus grand.'}</li>`;
+  }).join('') : `<li class="empty">${isFavs ? 'Aucun favori pour l’instant.<br>Ouvrez une station et touchez ☆ pour l’ajouter :<br>vous suivrez son prix ici.' : isRoute ? 'Aucune station sur ce trajet.<br>Élargissez la distance max.' : 'Aucune station dans ce rayon.<br>Essayez un rayon plus grand.'}</li>`;
 
   // fiche flottante de la station touchée sur la carte (visible même panneau replié)
   const pc = $('#pinCard'), sel = list.find(x => x.id === state.activeId);
   if (sel && state.fromMap) { const v = view(sel); pc.innerHTML = `<button class="x" aria-label="Fermer">×</button><div class="pc-row">${v.head}</div>${v.go}`; pc.hidden = false; }
   else pc.hidden = true;
+  document.documentElement.style.setProperty('--pc-h', pc.hidden ? '0px' : (pc.offsetHeight + 12) + 'px');
 
   if (fit) {
     const top = $('#top').offsetHeight + 10, desk = isDesk();
     const opt = desk ? { paddingTopLeft: [50, 50], paddingBottomRight: [50, 50] } : { paddingTopLeft: [20, top], paddingBottomRight: [20, peek() + 20] };
     let pts;
     if (isRoute) pts = state.rt.line;
+    else if (isFavs) pts = all.map(s => [s.geom.lat, s.geom.lon]);
     else { pts = byPrice.slice(0, 30).map(s => [s.geom.lat, s.geom.lon]); pts.push([state.center.lat, state.center.lon]); }
     if (pts.length) map.fitBounds(pts, { ...opt, maxZoom: 15, animate: true });
   }
@@ -383,9 +459,11 @@ function select(id, fromMap) {
   if (!fromMap) $(`.card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 $('#pinCard').addEventListener('click', e => {
-  if (e.target.closest('.x')) closeCard();
+  if (e.target.closest('.x')) return closeCard();
+  const f = e.target.closest('[data-fav]'); if (f) toggleFav(+f.dataset.fav);
 });
 $('#list').addEventListener('click', e => {
+  const f = e.target.closest('[data-fav]'); if (f) return toggleFav(+f.dataset.fav);
   if (e.target.closest('a')) return;
   const c = e.target.closest('.card'); if (c) select(+c.dataset.id);
 });
@@ -404,14 +482,56 @@ async function geocode(q) {
   const f = (await geoSearch(q, 1, false).catch(() => { throw new Error('Recherche de lieu indisponible'); }))[0]; if (!f) throw new Error(`Lieu introuvable : « ${q} »`);
   return { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], label: f.properties.label };
 }
+function showMe(lat, lon) {
+  if (meMarker) meMarker.setLatLng([lat, lon]);
+  else meMarker = L.marker([lat, lon], { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [16, 16] }), interactive: false, zIndexOffset: 3000 }).addTo(map);
+}
 function setCenter(lat, lon, label, isMe) {
   state.center = { lat, lon, label }; store.set('center', state.center);
-  if (isMe) {
-    if (meMarker) meMarker.setLatLng([lat, lon]);
-    else meMarker = L.marker([lat, lon], { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [16, 16] }), interactive: false }).addTo(map);
-  }
+  if (isMe) showMe(lat, lon);
   load();
 }
+
+/* ---------- Suivi de position (« me suivre ») ---------- */
+let watchId = null, lastQ = null, firstFix = true;
+const fab = $('#follow');
+function paintFollow() {
+  fab.classList.toggle('on', state.follow && !state.paused);
+  fab.classList.toggle('paused', state.follow && state.paused);
+  fab.setAttribute('aria-pressed', state.follow);
+  fab.title = !state.follow ? 'Me suivre' : state.paused ? 'Recentrer sur moi' : 'Arrêter le suivi';
+}
+function onPos(p) {
+  const lat = p.coords.latitude, lon = p.coords.longitude;
+  showMe(lat, lon);
+  if (!state.follow) return;
+  if (firstFix || !state.paused) {
+    if (state.mode !== 'route' || firstFix) map.setView([lat, lon], firstFix ? Math.max(map.getZoom(), 14) : map.getZoom(), { animate: true });
+  }
+  firstFix = false;
+  if (state.mode === 'near' && (!lastQ || km(lat, lon, lastQ.lat, lastQ.lon) >= Math.max(1.5, state.radius * .25))) {
+    lastQ = { lat, lon }; setCenter(lat, lon, 'ma position', true);
+  }
+}
+function startFollow() {
+  if (!navigator.geolocation) return toast('Géolocalisation indisponible');
+  state.follow = true; state.paused = false; firstFix = true; lastQ = null; paintFollow();
+  watchId = navigator.geolocation.watchPosition(onPos, e => {
+    // refus = on arrête ; signal perdu passager (tunnel…) = on continue d'écouter sans bruit
+    if (e.code === 1) { toast('Autorisez la localisation pour être suivi'); stopFollow(); }
+  }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 60000 });
+  toast('Suivi de position activé');
+}
+function stopFollow() {
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; state.follow = false; state.paused = false; paintFollow();
+}
+fab.onclick = () => {
+  if (!state.follow) startFollow();
+  else if (state.paused) { state.paused = false; paintFollow(); if (meMarker) map.panTo(meMarker.getLatLng()); }
+  else { stopFollow(); toast('Suivi arrêté'); }
+};
+map.on('dragstart', () => { if (state.follow && !state.paused) { state.paused = true; paintFollow(); } });
 function locate(silent) {
   const b = $('#locate'); b.classList.add('busy');
   myPos().then(p => { b.classList.remove('busy'); setCenter(p.lat, p.lon, 'ma position', true); })
@@ -458,6 +578,7 @@ $('#swap').onclick = () => {
 /* ---------- Onglets & réglages ---------- */
 function setMode(m) {
   state.mode = m; store.set('mode', m);
+  if (state.prevSheet) { setSheet(state.prevSheet); state.prevSheet = null; }
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.m === m));
   $('#searchForm').hidden = m !== 'near'; $('#routeForm').hidden = m !== 'route';
   $('#radius').hidden = m !== 'near'; $('#corridor').hidden = m !== 'route';
@@ -466,6 +587,7 @@ function setMode(m) {
   requestAnimationFrame(syncTop);
   if (m === 'route') collapseRoute(!!state.rt);
   if (m === 'near') { state.activeId = null; state.near.length ? render(true) : load(); }
+  else if (m === 'fav') { state.activeId = null; state.fromMap = false; markers.clearLayers(); loadFavs(); }
   else {
     drawRoute(); state.activeId = null;
     if (state.rt) render(true);
@@ -479,10 +601,12 @@ new ResizeObserver(syncTop).observe($('#top'));
 const fuelsEl = $('#fuels');
 function renderChips() {
   fuelsEl.innerHTML = FUELS.map(([k, n]) => `<button class="chip" role="radio" data-k="${k}" aria-checked="${k === state.fuel}">${k === state.fav ? '★ ' : ''}${n}</button>`).join('')
+    + `<button class="chip tankbtn" id="tankBtn" title="Calculer le prix de votre plein">⛽ ${litres() ? litres() + ' L' : 'Mon plein'}</button>`
     + `<button class="chip favbtn" id="favBtn" aria-label="Définir comme carburant prioritaire" title="Définir ce carburant comme prioritaire">${state.fav === state.fuel ? '★ Prioritaire' : '☆ Prioritaire'}</button>`;
 }
 renderChips();
 fuelsEl.addEventListener('click', e => {
+  if (e.target.closest('#tankBtn')) return openTank();
   if (e.target.closest('#favBtn')) {
     state.fav = state.fav === state.fuel ? null : state.fuel;
     store.set('fav', state.fav); renderChips();
@@ -492,7 +616,7 @@ fuelsEl.addEventListener('click', e => {
   const b = e.target.closest('.chip'); if (!b) return;
   state.fuel = b.dataset.k; store.set('fuel', state.fuel);
   renderChips();
-  if (state.mode === 'near') load(); else applyCorridor(false);
+  if (state.mode === 'near') load(); else if (state.mode === 'fav') loadFavs(); else applyCorridor(false);
 });
 $('#radius').value = state.radius;
 $('#radius').onchange = e => { state.radius = +e.target.value; store.set('radius', state.radius); load(); };
@@ -536,3 +660,23 @@ setMode(state.mode);
 if (state.mode === 'near') { if (!store.get('center_set', false) || qs.get('source') === 'pwa') locate(true); }
 store.set('center_set', true);
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+/* ---------- Mon plein (capacité + niveau → litres à mettre → coût par station) ---------- */
+const tm = $('#tankModal');
+function tankPreview() {
+  const cap = Math.max(5, Math.min(200, +$('#tkCap').value || 50)), lvl = +$('#tkLvl').value;
+  $('#tkLvlTxt').textContent = lvl + ' %';
+  $('#tkRes').innerHTML = `Il vous faut environ <b>${(Math.round(cap * (1 - lvl / 100) * 10) / 10).toString().replace('.', ',')} L</b> pour faire le plein.`;
+}
+function openTank() {
+  $('#tkCap').value = state.tank ? state.tank.cap : 50; $('#tkLvl').value = state.tank ? state.tank.level : 20;
+  tankPreview(); tm.hidden = false;
+}
+$('#tkCap').addEventListener('input', tankPreview); $('#tkLvl').addEventListener('input', tankPreview);
+$('#tkSave').onclick = () => {
+  state.tank = { cap: Math.max(5, Math.min(200, +$('#tkCap').value || 50)), level: +$('#tkLvl').value };
+  store.set('tank', state.tank); tm.hidden = true; renderChips(); render(false);
+  toast(`Prix calculés pour un plein de ${litres()} L`);
+};
+$('#tkOff').onclick = () => { state.tank = null; store.set('tank', null); tm.hidden = true; renderChips(); render(false); };
+tm.addEventListener('click', e => { if (e.target === tm) tm.hidden = true; });

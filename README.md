@@ -5,6 +5,9 @@ Données officielles : [prix-carburants.gouv.fr](https://www.prix-carburants.gou
 `data.economie.gouv.fr` (CORS ouvert, sans clé) — **site 100 % statique, aucun backend**.
 
 ## Fonctions
+- **Me suivre** (bouton boussole sur la carte) : la carte vous suit en roulant et actualise les stations autour de vous ; faire glisser la carte met le suivi en pause, un toucher recentre.
+- **Mon plein** (puce ⛽) : capacité du réservoir + niveau actuel → litres à mettre ; chaque station affiche le coût du plein en € et l'écart en € vs la moyenne.
+- **Favoris** (onglet ★) : étoile ☆ dans la fiche d'une station ; onglet dédié avec prix actuels et évolution du prix. L'historique est enregistré sur l'appareil à chaque ouverture (l'API officielle ne fournit pas d'historique) ; favoris et historique sont propres à chaque appareil.
 - **Onglet « Itinéraire »** : départ A (vide = ma position) → arrivée B ; calcule le trajet (OSRM, serveur de secours inclus),
   puis liste les stations situées à ≤ 1/3/5/10 km de la route, triées par prix ou par position (km parcourus).
   « Passer par cette station » ouvre Plans/Google Maps avec A → station → B.

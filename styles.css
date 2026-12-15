@@ -22,7 +22,7 @@ button,input,select{font-family:inherit}
 .top{position:fixed;z-index:500;left:0;right:0;top:0;padding:calc(var(--safe-t) + 10px) 12px 0;pointer-events:none}
 .top>*{pointer-events:auto}
 .tabs{display:flex;background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-radius:14px;padding:4px;margin-bottom:8px;box-shadow:var(--shadow)}
-.tabs button{flex:1;border:0;background:transparent;color:var(--muted);font-weight:700;font-size:15px;padding:11px 8px;border-radius:11px;cursor:pointer;transition:.15s}
+.tabs button{flex:1;border:0;background:transparent;color:var(--muted);font-weight:700;font-size:14px;padding:11px 4px;white-space:nowrap;border-radius:11px;cursor:pointer;transition:.15s}
 .tabs button[aria-selected=true]{background:var(--brand);color:#fff;box-shadow:0 2px 8px rgba(15,118,110,.45)}
 .search,.route{background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-radius:16px;box-shadow:var(--shadow)}
 .search{display:flex;gap:8px;padding:6px;align-items:center}
@@ -133,7 +133,7 @@ button,input,select{font-family:inherit}
   padding:12px;box-shadow:var(--shadow);border:2px solid var(--brand);transition:bottom .25s ease}
 .pincard .pc-row{display:grid;grid-template-columns:48px 1fr auto;gap:12px;align-items:center}
 .pincard .x{position:absolute;top:-12px;right:-6px;width:30px;height:30px;border-radius:50%;border:0;background:var(--fg);color:var(--bg);font-size:18px;line-height:1;cursor:pointer;box-shadow:var(--shadow-s)}
-.pincard .go{margin-top:10px}
+
 
 .leaflet-marker-icon.leaflet-interactive .pin{pointer-events:auto;cursor:pointer}
 /* zone de toucher plus large que la pastille (doigt) */
@@ -175,3 +175,36 @@ button,input,select{font-family:inherit}
   .pin:not(.sel):hover{z-index:900!important;transform:translate(-50%,calc(-100% - 9px)) scale(1.08)}
   .lowzoom .pin:not(.lead):not(.best):not(.sel):hover{transform:translate(-50%,-50%) scale(1.5)}
 }
+
+/* ---- favoris, plein, suivi ---- */
+.actions{display:flex;gap:8px;margin-top:10px}
+.actions .go{margin:0;flex:1}
+.favstar{flex:none;width:50px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--muted);font-size:24px;line-height:1;cursor:pointer}
+.favstar.on{color:#f59e0b;border-color:#f59e0b;background:rgba(245,158,11,.1)}
+.fstar{color:#f59e0b}
+.price small.plein{color:var(--fg);font-weight:800;font-size:13px}
+.muted{color:var(--muted)!important;font-weight:500!important}
+.trend{display:flex;align-items:center;gap:10px;margin-top:8px;color:var(--muted);font-size:12.5px}
+.spark{flex:none}
+.chip.tankbtn{background:var(--card)}
+.chip.favbtn{margin-right:8px}
+
+.fab{position:fixed;z-index:640;right:12px;bottom:calc(var(--sheet-h,var(--sheet-peek)) + 12px + var(--pc-h,0px));width:50px;height:50px;border-radius:50%;
+  border:0;background:var(--card);color:var(--muted);box-shadow:var(--shadow);display:grid;place-items:center;cursor:pointer;transition:bottom .25s ease,background .15s,color .15s}
+.fab svg{transform:rotate(0deg)}
+.fab.on{background:var(--brand);color:#fff;box-shadow:0 0 0 5px rgba(15,118,110,.25),var(--shadow)}
+.fab.paused{color:var(--mid);box-shadow:0 0 0 2px var(--mid),var(--shadow)}
+@media (min-width:900px){.fab{right:18px;bottom:122px;transition:none}}
+
+.modal{position:fixed;inset:0;z-index:1000;background:rgba(15,23,42,.5);display:flex;align-items:flex-end;justify-content:center}
+.modal-card{width:100%;max-width:460px;background:var(--bg);border-radius:22px 22px 0 0;padding:20px 20px calc(20px + var(--safe-b));box-shadow:var(--shadow)}
+.modal-card h3{margin:0 0 14px;font-size:20px}
+.fld{display:flex;justify-content:space-between;align-items:center;font-weight:600;margin:10px 0 6px}
+.fld input[type=number]{width:84px;border:1.5px solid var(--line);background:var(--card);color:var(--fg);font-size:18px;font-weight:700;padding:8px 10px;border-radius:10px;text-align:right}
+#tkLvl{width:100%;accent-color:var(--brand);height:28px}
+.tk-res{margin:10px 0 4px;padding:10px 12px;border-radius:12px;background:var(--good-bg);color:var(--good);font-size:15px}
+.tk-note{margin:4px 0 14px;color:var(--muted);font-size:12.5px}
+.modal-actions{display:flex;gap:10px}
+.modal-actions .go-btn{margin:0;flex:1}
+.modal-actions .pill{padding:0 16px}
+@media (min-width:900px){.modal{align-items:center}.modal-card{border-radius:22px}}

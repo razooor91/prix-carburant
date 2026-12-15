@@ -24,6 +24,7 @@
   <nav class="tabs" role="tablist" aria-label="Mode">
     <button role="tab" data-m="near" aria-selected="true">Autour de moi</button>
     <button role="tab" data-m="route" aria-selected="false">Itinéraire</button>
+    <button role="tab" data-m="fav" aria-selected="false">★ Favoris</button>
   </nav>
   <form id="searchForm" class="search" role="search">
     <input id="q" type="search" placeholder="Ville, adresse, code postal…" autocomplete="off" enterkeyhint="search" aria-label="Rechercher un lieu">
@@ -69,6 +70,16 @@
   <p id="foot" class="foot">Source : prix-carburants.gouv.fr · data.economie.gouv.fr</p>
 </section>
 
+<button id="follow" class="fab" aria-pressed="false" title="Me suivre" aria-label="Me suivre"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 2 4.5 20.3a.7.7 0 0 0 1 .9L12 18l6.5 3.2a.7.7 0 0 0 1-.9z"/></svg></button>
+<div id="tankModal" class="modal" hidden><div class="modal-card">
+  <h3>Mon plein</h3>
+  <label class="fld">Capacité du réservoir<span><input id="tkCap" type="number" inputmode="numeric" min="5" max="200" value="50"> L</span></label>
+  <label class="fld">Niveau actuel <b id="tkLvlTxt">20 %</b></label>
+  <input id="tkLvl" type="range" min="0" max="100" step="5" value="20">
+  <p id="tkRes" class="tk-res"></p>
+  <p class="tk-note">Les prix des stations sont alors affichés pour ce plein (en euros) et non plus seulement au litre.</p>
+  <div class="modal-actions"><button id="tkOff" class="pill" type="button">Désactiver</button><button id="tkSave" class="go-btn" type="button">Enregistrer</button></div>
+</div></div>
 <div id="pinCard" class="pincard" hidden></div>
 <div id="toast" class="toast" hidden></div>
 <script src="vendor/leaflet.js"></script>

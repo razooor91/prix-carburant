@@ -1,0 +1,458 @@
+'use strict';
+const API = 'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/';
+const ROUTERS = [
+  'https://router.project-osrm.org/route/v1/driving/',
+  'https://routing.openstreetmap.de/routed-car/route/v1/driving/'
+];
+const GEOS = ['https://data.geopf.fr/geocodage/search', 'https://api-adresse.data.gouv.fr/search/'];
+async function geoSearch(q, limit, auto) {
+  let last;
+  for (const g of GEOS) {
+    try { return (await getJSON(`${g}?q=${encodeURIComponent(q)}&limit=${limit}${auto ? '&autocomplete=1' : ''}`, { tries: 2, timeout: 8000 })).features; }
+    catch (e) { last = e; }
+  }
+  throw last;
+}
+// fetch avec délai max + nouvelles tentatives (réseau mobile capricieux)
+async function getJSON(url, { tries = 3, timeout = 15000 } = {}) {
+  let err;
+  for (let i = 0; i < tries; i++) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout);
+    try {
+      const r = await fetch(url, { signal: ctl.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } catch (e) { err = e; if (i < tries - 1) await new Promise(r => setTimeout(r, 400 * (i + 1))); }
+    finally { clearTimeout(t); }
+  }
+  throw err;
+}
+const FUELS = [['gazole', 'Gazole'], ['e10', 'SP95-E10'], ['sp95', 'SP95'], ['sp98', 'SP98'], ['e85', 'E85'], ['gplc', 'GPLc']];
+const FIELDS = ['id', 'adresse', 'ville', 'geom', 'horaires_automate_24_24', ...FUELS.flatMap(([k]) => [k + '_prix', k + '_maj'])].join(',');
+const $ = s => document.querySelector(s);
+const store = {
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem('c_' + k)) ?? d; } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem('c_' + k, JSON.stringify(v)); } catch {} }
+};
+const idb = {
+  open: () => new Promise((res, rej) => { const r = indexedDB.open('carb', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }),
+  async get(k) { try { const db = await this.open(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } },
+  async set(k, v) { try { const db = await this.open(); db.transaction('kv', 'readwrite').objectStore('kv').put(v, k); } catch {} }
+};
+
+const qs = new URLSearchParams(location.search);
+const state = {
+  mode: store.get('mode', 'near'),
+  fuel: FUELS.some(f => f[0] === qs.get('fuel')) ? qs.get('fuel') : store.get('fuel', 'gazole'),
+  radius: store.get('radius', 10), corridor: store.get('corridor', 3), sort: store.get('sort', 'price'),
+  center: store.get('center', { lat: 48.8566, lon: 2.3522, label: 'Paris' }),
+  near: [], rt: null, activeId: null,
+  A: store.get('A', null), B: store.get('B', null)
+};
+if (qs.get('mode') === 'route') state.mode = 'route';
+
+/* ---------- Carte ---------- */
+const map = L.map('map', { zoomControl: false }).setView([state.center.lat, state.center.lon], 12);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+const markers = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map);
+const syncZoom = () => map.getContainer().classList.toggle('lowzoom', map.getZoom() < 14);
+map.on('zoomend', syncZoom); syncZoom();
+let meMarker = null, searchBtn = null;
+
+/* ---------- Utilitaires ---------- */
+const fmt = n => n.toFixed(3).replace('.', ',');
+const rad = Math.PI / 180;
+const km = (a, b, c, d) => {
+  const x = (c - a) * rad, y = (d - b) * rad;
+  const h = Math.sin(x / 2) ** 2 + Math.cos(a * rad) * Math.cos(c * rad) * Math.sin(y / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+};
+const ago = iso => {
+  if (!iso) return null;
+  const h = (Date.now() - new Date(iso)) / 36e5;
+  if (h < 1) return { t: "à l'instant", old: false };
+  if (h < 24) return { t: `il y a ${Math.round(h)} h`, old: false };
+  const d = Math.round(h / 24);
+  return { t: `il y a ${d} j`, old: d >= 3 };
+};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const title = s => esc(String(s || '').toLowerCase().replace(/(^|[\s-])\S/g, m => m.toUpperCase()));
+const dur = s => { const m = Math.round(s / 60), h = Math.floor(m / 60); return h ? `${h} h ${String(m % 60).padStart(2, '0')}` : `${m} min`; };
+const dkm = n => n.toFixed(n < 10 ? 1 : 0).replace('.', ',');
+function toast(msg, ms = 3500) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.id); toast.id = setTimeout(() => t.hidden = true, ms);
+}
+const fuelLabel = () => FUELS.find(f => f[0] === state.fuel)[1];
+const enrich = (s, f) => { s.price = s[f + '_prix']; s.upd = s[f + '_maj']; return s; };
+
+/* ---------- Données : « autour de moi » (requête ciblée) ---------- */
+let reqId = 0;
+async function load() {
+  const id = ++reqId, f = state.fuel, { lat, lon } = state.center;
+  skeleton('Recherche…');
+  const p = new URLSearchParams({
+    select: FIELDS, limit: 100, order_by: `${f}_prix asc`,
+    where: `${f}_prix is not null and within_distance(geom, geom'POINT(${lon} ${lat})', ${state.radius}km)`
+  });
+  let rows;
+  try {
+    rows = (await getJSON(`${API}records?${p}`)).results;
+  } catch {
+    // secours : base complète déjà téléchargée sur l'appareil
+    const cached = await idb.get('all');
+    if (cached) {
+      rows = cached.data.filter(s => s[f + '_prix'] != null && km(lat, lon, s.geom.lat, s.geom.lon) <= state.radius);
+      toast('Hors ligne : prix du ' + new Date(cached.t).toLocaleDateString('fr-FR'));
+    }
+  }
+  if (id !== reqId || state.mode !== 'near') return;
+  if (!rows) { fail(load); return; }
+  state.near = rows.filter(s => s.geom).map(s => {
+    enrich(s, f); s.dist = km(lat, lon, s.geom.lat, s.geom.lon); return s;
+  }).sort((a, b) => a.price - b.price).slice(0, 100);
+  state.activeId = null;
+  render(true);
+}
+function skeleton(msg) { $('#list').innerHTML = '<li class="skeleton"></li>'.repeat(4); $('#count').textContent = msg; }
+function fail(retry) {
+  $('#count').textContent = 'Service indisponible';
+  $('#list').innerHTML = '<li class="empty">Impossible de récupérer les données.<br>Vérifiez votre connexion.<br><br><button class="pill" id="retry">Réessayer</button></li>';
+  $('#retry').onclick = retry;
+}
+
+/* ---------- Base complète (pour l'itinéraire), mise en cache 45 min ---------- */
+async function allStations() {
+  const cached = await idb.get('all');
+  if (cached && Date.now() - cached.t < 45 * 60e3) return cached.data;
+  try {
+    const data = (await getJSON(`${API}exports/json?select=${FIELDS}`, { tries: 2, timeout: 40000 })).filter(s => s.geom && s.geom.lat != null);
+    await idb.set('all', { t: Date.now(), data });
+    return data;
+  } catch (e) {
+    console.warn('allStations', e);
+    if (cached) { toast('Hors ligne : prix du ' + new Date(cached.t).toLocaleDateString('fr-FR') + ' ' + new Date(cached.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })); return cached.data; }
+    throw new Error('Prix indisponibles pour le moment, réessayez');
+  }
+}
+
+/* ---------- Itinéraire ---------- */
+async function fetchRoute(a, b) {
+  const path = `${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`;
+  let last;
+  for (const base of ROUTERS) {
+    try {
+      const j = await getJSON(base + path, { tries: 2, timeout: 15000 });
+      if (j.code === 'Ok' && j.routes[0]) return j.routes[0];
+      last = new Error(j.code);
+    } catch (e) { last = e; }
+  }
+  throw last;
+}
+// points rééchantillonnés (≥ 250 m) + distance cumulée
+function prepare(coords) {
+  const pts = [], cum = [];
+  let acc = 0;
+  coords.forEach(([lon, lat], i) => {
+    if (!pts.length) { pts.push([lat, lon]); cum.push(0); return; }
+    const [pl, po] = pts[pts.length - 1], d = km(pl, po, lat, lon), last = i === coords.length - 1;
+    if (d < .25 && !last) return;
+    acc += d; pts.push([lat, lon]); cum.push(acc);
+  });
+  return { pts, cum };
+}
+// stations à moins de maxKm de la route ; renvoie aussi la position (km) le long du trajet
+function corridor(all, rt, maxKm) {
+  const { pts, cum } = rt.prep, f = state.fuel;
+  let minLa = 90, maxLa = -90, minLo = 180, maxLo = -180;
+  pts.forEach(([la, lo]) => { minLa = Math.min(minLa, la); maxLa = Math.max(maxLa, la); minLo = Math.min(minLo, lo); maxLo = Math.max(maxLo, lo); });
+  const dLa = maxKm / 110, dLo = maxKm / 70;
+  const out = [];
+  for (const s of all) {
+    const p = s[f + '_prix'];
+    if (p == null) continue;
+    const la = s.geom.lat, lo = s.geom.lon;
+    if (la < minLa - dLa || la > maxLa + dLa || lo < minLo - dLo || lo > maxLo + dLo) continue;
+    let best = Infinity, along = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [la1, lo1] = pts[i], [la2, lo2] = pts[i + 1];
+      if (la < Math.min(la1, la2) - dLa || la > Math.max(la1, la2) + dLa) continue;
+      const k = Math.cos(la1 * rad) * 111.32;
+      if (lo < Math.min(lo1, lo2) - maxKm / k || lo > Math.max(lo1, lo2) + maxKm / k) continue;
+      const bx = (lo2 - lo1) * k, by = (la2 - la1) * 110.57, px = (lo - lo1) * k, py = (la - la1) * 110.57;
+      const L2 = bx * bx + by * by;
+      const t = L2 ? Math.max(0, Math.min(1, (px * bx + py * by) / L2)) : 0;
+      const d = Math.hypot(px - t * bx, py - t * by);
+      if (d < best) { best = d; along = cum[i] + t * Math.sqrt(L2); }
+    }
+    if (best <= maxKm) out.push(enrich({ ...s, dist: best, along }, f));
+  }
+  return out;
+}
+async function searchRoute() {
+  const btn = $('#goRoute'); btn.disabled = true;
+  try {
+    skeleton("Calcul de l'itinéraire…");
+    let a = state.A, b = state.B;
+    const ta = $('#qa').value.trim(), tb = $('#qb').value.trim();
+    if (!ta) a = await myPos();
+    else if (!a || a.label !== ta) a = await geocode(ta);
+    if (!tb) throw new Error('Indiquez une arrivée');
+    if (!b || b.label !== tb) b = await geocode(tb);
+    state.A = a; state.B = b; store.set('A', a); store.set('B', b);
+    $('#qa').value = a.label; $('#qb').value = b.label;
+    const route = await fetchRoute(a, b).catch(() => { throw new Error("Calcul d'itinéraire indisponible, réessayez"); });
+    $('#count').textContent = 'Recherche des stations…';
+    const all = await allStations();
+    state.rt = { a, b, dist: route.distance / 1000, dur: route.duration, line: route.geometry.coordinates.map(([lo, la]) => [la, lo]), prep: prepare(route.geometry.coordinates), all, stations: [] };
+    state.activeId = null;
+    collapseRoute(true); drawRoute(); applyCorridor(true);
+    if (innerWidth < 800) setSheet(peek());
+    $('#qa').blur(); $('#qb').blur();
+  } catch (e) {
+    toast(e.message || 'Erreur', 5000);
+    if (state.rt) { render(false); } else { $('#count').textContent = 'Itinéraire'; $('#list').innerHTML = '<li class="empty">Saisissez un départ et une arrivée.</li>'; }
+  } finally { btn.disabled = false; }
+}
+function collapseRoute(on) {
+  const f = $('#routeForm'), b = $('#routeSummary');
+  f.classList.toggle('collapsed', on); b.hidden = !on;
+  if (on && state.rt) b.innerHTML = `<span>${esc(state.rt.a.label.split(',')[0])} → ${esc(state.rt.b.label.split(',')[0])}</span><i>Modifier</i>`;
+}
+$('#routeSummary').onclick = () => collapseRoute(false);
+function applyCorridor(fit) {
+  if (!state.rt) return;
+  state.rt.stations = corridor(state.rt.all, state.rt, state.corridor);
+  render(fit);
+}
+function drawRoute() {
+  routeLayer.clearLayers();
+  const r = state.rt; if (!r) return;
+  L.polyline(r.line, { color: '#fff', weight: 9, opacity: .9 }).addTo(routeLayer);
+  L.polyline(r.line, { color: '#2563eb', weight: 5, opacity: .95 }).addTo(routeLayer);
+  [[r.a, 'A', '#2563eb'], [r.b, 'B', '#dc2626']].forEach(([p, l, c]) =>
+    L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="pin-ab" style="background:${c}">${l}</div>` }), interactive: false }).addTo(routeLayer));
+}
+
+/* ---------- Rendu ---------- */
+const cur = () => state.mode === 'near' ? state.near : (state.rt ? state.rt.stations : []);
+function sorted() {
+  const a = [...cur()], by = state.mode === 'route' ? 'along' : 'dist';
+  a.sort(state.sort === 'price' ? (x, y) => x.price - y.price || x[by] - y[by] : (x, y) => x[by] - y[by]);
+  return a;
+}
+function colorFor(price, min, max) {
+  const t = max === min ? 0 : (price - min) / (max - min);
+  return t < .34 ? '#16a34a' : t < .67 ? '#d97706' : '#dc2626';
+}
+function dirLink(s) {
+  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent), st = `${s.geom.lat},${s.geom.lon}`;
+  if (state.mode === 'route' && state.rt) {
+    const { a, b } = state.rt, A = `${a.lat},${a.lon}`, B = `${b.lat},${b.lon}`;
+    return apple ? `https://maps.apple.com/?saddr=${A}&daddr=${st}+to:${B}&dirflg=d`
+      : `https://www.google.com/maps/dir/?api=1&origin=${A}&destination=${B}&waypoints=${st}&travelmode=driving`;
+  }
+  return apple ? `https://maps.apple.com/?daddr=${st}&dirflg=d` : `https://www.google.com/maps/dir/?api=1&destination=${st}`;
+}
+function render(fit) {
+  const isRoute = state.mode === 'route', all = cur(), list = sorted().slice(0, 250), label = fuelLabel();
+  if (isRoute && !state.rt) { markers.clearLayers(); return; }
+  $('#count').textContent = all.length ? `${all.length} station${all.length > 1 ? 's' : ''} · ${label}` : `Aucune station ${label}`;
+  $('#where').textContent = isRoute
+    ? `${state.rt.a.label.split(',')[0]} → ${state.rt.b.label.split(',')[0]} · ${Math.round(state.rt.dist)} km · ${dur(state.rt.dur)}`
+    : `Autour de ${state.center.label || 'ma position'} · ${state.radius} km`;
+  $('#sort').textContent = state.sort === 'price' ? '↑ Prix' : (isRoute ? '↑ Sur la route' : '↑ Distance');
+  const prices = all.map(s => s.price), min = Math.min(...prices), max = Math.max(...prices);
+  const byPrice = [...all].sort((a, b) => a.price - b.price), best = byPrice[0];
+
+  markers.clearLayers();
+  const rankOf = new Map(byPrice.map((s, i) => [s.id, i]));
+  list.forEach(s => {
+    const isBest = s === best, rank = rankOf.get(s.id);
+    const icon = L.divIcon({
+      className: '', iconSize: [0, 0],
+      html: `<div class="pin${isBest ? ' best' : ''}${rank < 15 ? ' top' : ''}${s.id === state.activeId ? ' sel' : ''}" style="--c:${colorFor(s.price, min, max)}">${fmt(s.price)}</div>`
+    });
+    L.marker([s.geom.lat, s.geom.lon], { icon, zIndexOffset: isBest ? 1000 : (500 - rank), keyboard: false }).on('click', () => select(s.id, true)).addTo(markers);
+  });
+
+  $('#list').innerHTML = list.length ? list.map((s, i) => {
+    const u = ago(s.upd);
+    const rows = FUELS.filter(([k]) => s[k + '_prix'] != null)
+      .map(([k, n]) => `<tr><td>${n}${k === state.fuel ? ' ★' : ''}</td><td>${fmt(s[k + '_prix'])} €</td></tr>`).join('');
+    const sub = isRoute
+      ? `${title(s.ville)} · <span class="km">km ${Math.round(s.along)}</span> · ${s.dist < .15 ? 'sur la route' : 'à ' + dkm(s.dist) + ' km'}`
+      : `${title(s.ville)} · ${dkm(s.dist)} km`;
+    return `<li class="card${s.id === state.activeId ? ' active' : ''}" data-id="${s.id}">
+      <span class="rank">${i + 1}</span>
+      <div class="info"><b>${title(s.adresse)}</b><small>${sub}</small></div>
+      <div class="price"><strong style="color:${colorFor(s.price, min, max)}">${fmt(s.price)} €</strong>
+        <small class="${u && u.old ? 'stale' : ''}">${u ? u.t : ''}</small></div>
+      <div class="detail"><table>${rows}</table>
+        ${s.horaires_automate_24_24 === 'Oui' ? '<small>Automate 24h/24</small><br>' : ''}
+        <a class="go" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Itinéraire'}</a></div>
+    </li>`;
+  }).join('') : `<li class="empty">${isRoute ? 'Aucune station sur ce trajet.<br>Élargissez la distance max.' : 'Aucune station dans ce rayon.<br>Essayez un rayon plus grand.'}</li>`;
+
+  if (fit) {
+    const top = $('#top').offsetHeight + 10, desk = innerWidth >= 800;
+    const opt = desk ? { paddingTopLeft: [440, top], paddingBottomRight: [30, 30] } : { paddingTopLeft: [20, top], paddingBottomRight: [20, peek() + 20] };
+    let pts;
+    if (isRoute) pts = state.rt.line;
+    else { pts = byPrice.slice(0, 30).map(s => [s.geom.lat, s.geom.lon]); pts.push([state.center.lat, state.center.lon]); }
+    if (pts.length) map.fitBounds(pts, { ...opt, maxZoom: 15, animate: true });
+  }
+  if (searchBtn) { searchBtn.remove(); searchBtn = null; }
+}
+function select(id, scroll) {
+  state.activeId = state.activeId === id ? null : id;
+  render(false);
+  const s = cur().find(x => x.id === id);
+  if (state.activeId && s) {
+    map.panTo([s.geom.lat, s.geom.lon], { animate: true });
+    if (scroll && innerWidth < 800 && sheetPx() < peek()) setSheet(peek());
+    $(`.card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+$('#list').addEventListener('click', e => {
+  if (e.target.closest('a')) return;
+  const c = e.target.closest('.card'); if (c) select(+c.dataset.id);
+});
+
+/* ---------- Position & géocodage ---------- */
+function myPos() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Géolocalisation indisponible'));
+    navigator.geolocation.getCurrentPosition(
+      p => res({ lat: p.coords.latitude, lon: p.coords.longitude, label: 'Ma position' }),
+      err => rej(new Error(err.code === 1 ? 'Autorisez la localisation ou saisissez un départ' : 'Position introuvable')),
+      { timeout: 10000, maximumAge: 60000 });
+  });
+}
+async function geocode(q) {
+  const f = (await geoSearch(q, 1, false).catch(() => { throw new Error('Recherche de lieu indisponible'); }))[0]; if (!f) throw new Error(`Lieu introuvable : « ${q} »`);
+  return { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], label: f.properties.label };
+}
+function setCenter(lat, lon, label, isMe) {
+  state.center = { lat, lon, label }; store.set('center', state.center);
+  if (isMe) {
+    if (meMarker) meMarker.setLatLng([lat, lon]);
+    else meMarker = L.marker([lat, lon], { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [16, 16] }), interactive: false }).addTo(map);
+  }
+  load();
+}
+function locate(silent) {
+  const b = $('#locate'); b.classList.add('busy');
+  myPos().then(p => { b.classList.remove('busy'); setCenter(p.lat, p.lon, 'ma position', true); })
+    .catch(e => { b.classList.remove('busy'); if (!silent) toast(e.message); });
+}
+$('#locate').onclick = () => { if (state.mode !== 'near') setMode('near'); locate(false); };
+
+/* ---------- Auto-complétion (partagée) ---------- */
+const sug = $('#suggest');
+let st;
+function attachSuggest(input, onPick) {
+  input.addEventListener('input', () => {
+    clearTimeout(st); input._picked = false;
+    const v = input.value.trim();
+    if (v.length < 3) { sug.hidden = true; return; }
+    st = setTimeout(async () => {
+      try {
+        const feats = await geoSearch(v, 5, true);
+        sug.innerHTML = feats.map((f, i) => `<li data-i="${i}">${esc(f.properties.label)}<br><small>${esc(f.properties.context)}</small></li>`).join('');
+        sug._f = feats; sug._cb = onPick; sug._in = input; sug.hidden = !feats.length;
+      } catch { sug.hidden = true; }
+    }, 250);
+  });
+  input.addEventListener('blur', () => setTimeout(() => { if (sug._in === input) sug.hidden = true; }, 200));
+}
+sug.addEventListener('pointerdown', e => e.preventDefault());
+sug.addEventListener('click', e => {
+  const li = e.target.closest('li'); if (!li) return;
+  const f = sug._f[+li.dataset.i], [lon, lat] = f.geometry.coordinates;
+  sug.hidden = true; sug._in.value = f.properties.label;
+  sug._cb({ lat, lon, label: f.properties.label, short: f.properties.city || f.properties.name });
+});
+attachSuggest($('#q'), p => { $('#q').blur(); setCenter(p.lat, p.lon, p.short, false); });
+attachSuggest($('#qa'), p => { state.A = p; $('#qb').focus(); });
+attachSuggest($('#qb'), p => { state.B = p; $('#qb').blur(); });
+$('#searchForm').addEventListener('submit', e => { e.preventDefault(); sug.querySelector('li')?.click(); });
+$('#routeForm').addEventListener('submit', e => { e.preventDefault(); sug.hidden = true; searchRoute(); });
+$('#locA').onclick = async () => { try { const p = await myPos(); state.A = p; $('#qa').value = ''; toast('Départ : ma position'); } catch (e) { toast(e.message); } };
+$('#swap').onclick = () => {
+  const a = $('#qa'), b = $('#qb');
+  [a.value, b.value] = [b.value || '', a.value]; [state.A, state.B] = [state.B, state.A];
+};
+
+/* ---------- Onglets & réglages ---------- */
+function setMode(m) {
+  state.mode = m; store.set('mode', m);
+  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.m === m));
+  $('#searchForm').hidden = m !== 'near'; $('#routeForm').hidden = m !== 'route';
+  $('#radius').hidden = m !== 'near'; $('#corridor').hidden = m !== 'route';
+  sug.hidden = true; if (searchBtn) { searchBtn.remove(); searchBtn = null; }
+  routeLayer.clearLayers();
+  requestAnimationFrame(syncTop);
+  if (m === 'route') collapseRoute(!!state.rt);
+  if (m === 'near') { state.activeId = null; state.near.length ? render(true) : load(); }
+  else {
+    drawRoute(); state.activeId = null;
+    if (state.rt) render(true);
+    else { markers.clearLayers(); $('#count').textContent = 'Itinéraire'; $('#where').textContent = 'Du point A au point B'; $('#list').innerHTML = '<li class="empty">Saisissez un départ et une arrivée pour trouver<br>les carburants les moins chers sur le trajet.</li>'; }
+  }
+}
+document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.dataset.m !== state.mode) setMode(b.dataset.m); });
+const syncTop = () => document.documentElement.style.setProperty('--top-h', $('#top').offsetHeight + 'px');
+new ResizeObserver(syncTop).observe($('#top'));
+
+const fuelsEl = $('#fuels');
+fuelsEl.innerHTML = FUELS.map(([k, n]) => `<button class="chip" role="radio" data-k="${k}" aria-checked="${k === state.fuel}">${n}</button>`).join('');
+fuelsEl.addEventListener('click', e => {
+  const b = e.target.closest('.chip'); if (!b) return;
+  state.fuel = b.dataset.k; store.set('fuel', state.fuel);
+  fuelsEl.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-checked', c === b));
+  if (state.mode === 'near') load(); else applyCorridor(false);
+});
+$('#radius').value = state.radius;
+$('#radius').onchange = e => { state.radius = +e.target.value; store.set('radius', state.radius); load(); };
+$('#corridor').value = state.corridor;
+$('#corridor').onchange = e => { state.corridor = +e.target.value; store.set('corridor', state.corridor); applyCorridor(false); };
+$('#sort').onclick = () => { state.sort = state.sort === 'price' ? 'pos' : 'price'; store.set('sort', state.sort); render(false); };
+
+map.on('dragend', () => {
+  if (state.mode !== 'near') return;
+  const c = map.getCenter();
+  if (km(c.lat, c.lng, state.center.lat, state.center.lon) < Math.max(2, state.radius * .6) || searchBtn) return;
+  searchBtn = L.DomUtil.create('button', 'pill');
+  searchBtn.textContent = 'Rechercher dans cette zone';
+  searchBtn.style.cssText = 'position:fixed;z-index:700;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + var(--top-h,110px) + 8px);box-shadow:0 2px 10px #0004';
+  searchBtn.onclick = () => { const m = map.getCenter(); setCenter(m.lat, m.lng, 'cette zone', false); };
+  document.body.appendChild(searchBtn);
+});
+
+/* ---------- Bottom sheet (glisser) ---------- */
+const sheet = $('#sheet');
+const peek = () => innerHeight * .42, full = () => innerHeight * .88, sheetPx = () => sheet.offsetHeight;
+function setSheet(px) { sheet.style.setProperty('--sheet-h', Math.round(px) + 'px'); }
+(() => {
+  const g = $('#grab'); let y0 = null, h0, moved;
+  g.addEventListener('pointerdown', e => { y0 = e.clientY; h0 = sheetPx(); moved = false; sheet.classList.add('dragging'); g.setPointerCapture(e.pointerId); });
+  g.addEventListener('pointermove', e => { if (y0 == null) return; moved = true; setSheet(Math.min(full(), Math.max(110, h0 + y0 - e.clientY))); });
+  const end = () => {
+    if (y0 == null) return; sheet.classList.remove('dragging');
+    const h = sheetPx();
+    if (!moved) setSheet(h > peek() * 1.2 ? peek() : full());
+    else setSheet([110, peek(), full()].reduce((a, b) => Math.abs(b - h) < Math.abs(a - h) ? b : a));
+    y0 = null;
+  };
+  g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+  g.addEventListener('keydown', e => { if (e.key === 'Enter') setSheet(sheetPx() > peek() * 1.2 ? peek() : full()); });
+})();
+
+/* ---------- Démarrage ---------- */
+if (state.A) $('#qa').value = state.A.label === 'Ma position' ? '' : state.A.label;
+if (state.B) $('#qb').value = state.B.label;
+setMode(state.mode);
+if (state.mode === 'near') { if (!store.get('center_set', false) || qs.get('source') === 'pwa') locate(true); }
+store.set('center_set', true);
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

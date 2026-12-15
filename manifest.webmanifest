@@ -1,0 +1,22 @@
+{
+  "name": "Prix Carburant",
+  "short_name": "Carburant",
+  "description": "Les carburants les moins chers autour de vous",
+  "lang": "fr",
+  "start_url": "./?source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f766e",
+  "theme_color": "#0f766e",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Gazole", "url": "./?fuel=gazole"},
+    {"name": "SP95-E10", "url": "./?fuel=e10"},
+    {"name": "SP98", "url": "./?fuel=sp98"}
+  ]
+}

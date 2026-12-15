@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prix Carburant – les moins chers autour de moi</title>
+<meta name="description" content="Carte interactive des stations-service les moins chères autour de vous (données officielles prix-carburants.gouv.fr).">
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Carburant">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="map" aria-label="Carte des stations"></div>
+
+<header class="top" id="top">
+  <nav class="tabs" role="tablist" aria-label="Mode">
+    <button role="tab" data-m="near" aria-selected="true">Autour de moi</button>
+    <button role="tab" data-m="route" aria-selected="false">Itinéraire</button>
+  </nav>
+  <form id="searchForm" class="search" role="search">
+    <input id="q" type="search" placeholder="Ville, adresse, code postal…" autocomplete="off" enterkeyhint="search" aria-label="Rechercher un lieu">
+    <button type="button" id="locate" class="icon-btn" aria-label="Me localiser">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="8"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>
+    </button>
+  </form>
+  <form id="routeForm" class="route" hidden>
+    <button type="button" id="routeSummary" class="summary" hidden></button>
+    <div class="rows">
+      <div class="row"><span class="dot a">A</span><input id="qa" type="search" placeholder="Départ (vide = ma position)" autocomplete="off" aria-label="Départ"><button type="button" id="locA" class="mini" aria-label="Utiliser ma position">◎</button></div>
+      <div class="row"><span class="dot b">B</span><input id="qb" type="search" placeholder="Arrivée" autocomplete="off" aria-label="Arrivée"><button type="button" id="swap" class="mini" aria-label="Inverser">⇅</button></div>
+    </div>
+    <button type="submit" id="goRoute" class="go-btn">Trouver les moins chers sur le trajet</button>
+  </form>
+  <ul id="suggest" class="suggest" hidden></ul>
+  <div class="chips" id="fuels" role="radiogroup" aria-label="Carburant"></div>
+</header>
+
+<section id="sheet" class="sheet" aria-label="Liste des stations">
+  <div class="grab" id="grab" role="button" tabindex="0" aria-label="Agrandir ou réduire la liste"><span></span></div>
+  <div class="sheet-head">
+    <div>
+      <strong id="count">…</strong>
+      <small id="where"></small>
+    </div>
+    <div class="ctrl">
+      <select id="corridor" aria-label="Distance max de la route" hidden>
+        <option value="1">≤ 1 km</option><option value="3">≤ 3 km</option><option value="5">≤ 5 km</option><option value="10">≤ 10 km</option>
+      </select>
+      <select id="radius" aria-label="Rayon">
+        <option value="3">3 km</option><option value="5">5 km</option>
+        <option value="10">10 km</option><option value="20">20 km</option><option value="40">40 km</option>
+      </select>
+      <button id="sort" class="pill" type="button">Prix</button>
+    </div>
+  </div>
+  <ul id="list" class="list"></ul>
+  <p id="foot" class="foot">Source : prix-carburants.gouv.fr · data.economie.gouv.fr</p>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

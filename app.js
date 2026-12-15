@@ -43,7 +43,8 @@ const idb = {
 const qs = new URLSearchParams(location.search);
 const state = {
   mode: store.get('mode', 'near'),
-  fuel: FUELS.some(f => f[0] === qs.get('fuel')) ? qs.get('fuel') : store.get('fuel', 'gazole'),
+  fav: FUELS.some(f => f[0] === store.get('fav', null)) ? store.get('fav', null) : null,
+  fuel: FUELS.some(f => f[0] === qs.get('fuel')) ? qs.get('fuel') : (FUELS.some(f => f[0] === store.get('fav', null)) ? store.get('fav') : store.get('fuel', 'gazole')),
   radius: store.get('radius', 10), corridor: store.get('corridor', 3), sort: store.get('sort', 'price'),
   center: store.get('center', { lat: 48.8566, lon: 2.3522, label: 'Paris' }),
   near: [], rt: null, activeId: null,
@@ -316,8 +317,9 @@ function render(fit) {
 
   $('#list').innerHTML = list.length ? list.map(s => {
     const u = ago(s.upd), br = brandOf(s), tier = tierOf(s.price, min, max);
-    const rows = FUELS.filter(([k]) => s[k + '_prix'] != null)
-      .map(([k, n]) => `<tr class="${k === state.fuel ? 'sel' : ''}"><td>${n}</td><td>${fmt(s[k + '_prix'])} €</td></tr>`).join('');
+    const row = ([k, n]) => `<tr class="${k === state.fuel ? 'sel' : ''}"><td>${n}</td><td>${fmt(s[k + '_prix'])} €</td></tr>`;
+    const others = FUELS.filter(([k]) => k !== state.fuel && s[k + '_prix'] != null).map(row).join('');
+    const rows = row(FUELS.find(f => f[0] === state.fuel));
     const where = isRoute
       ? `<span class="tag km">km ${Math.round(s.along)}</span><span class="tag">${s.dist < .15 ? 'sur la route' : 'à ' + dkm(s.dist) + ' km'}</span>`
       : `<span class="tag km">${dkm(s.dist)} km</span>`;
@@ -329,7 +331,7 @@ function render(fit) {
       <div class="info"><b>${title1}</b><span class="addr">${addr}</span>
         <div class="meta">${s === best ? '<span class="tag best">Meilleur prix</span>' : ''}${where}${u && u.old ? `<span class="tag stale">${u.t}</span>` : ''}</div></div>
       <div class="price"><strong class="t-${tier}">${fmt(s.price)}<i>€</i></strong>${delta}</div>
-      <div class="detail"><table>${rows}</table>
+      <div class="detail"><table>${rows}</table>${others ? `<details><summary>Autres carburants</summary><table>${others}</table></details>` : ''}
         <div class="note">${u ? 'Prix relevé ' + u.t : ''}${s.horaires_automate_24_24 === 'Oui' ? ' · Automate 24h/24' : ''}</div>
         <a class="go" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : "Y aller"}</a></div>
     </li>`;
@@ -447,11 +449,21 @@ const syncTop = () => document.documentElement.style.setProperty('--top-h', $('#
 new ResizeObserver(syncTop).observe($('#top'));
 
 const fuelsEl = $('#fuels');
-fuelsEl.innerHTML = FUELS.map(([k, n]) => `<button class="chip" role="radio" data-k="${k}" aria-checked="${k === state.fuel}">${n}</button>`).join('');
+function renderChips() {
+  fuelsEl.innerHTML = FUELS.map(([k, n]) => `<button class="chip" role="radio" data-k="${k}" aria-checked="${k === state.fuel}">${k === state.fav ? '★ ' : ''}${n}</button>`).join('')
+    + `<button class="chip favbtn" id="favBtn" aria-label="Carburant prioritaire">${state.fav === state.fuel ? '★ Prioritaire' : '☆ Définir comme prioritaire'}</button>`;
+}
+renderChips();
 fuelsEl.addEventListener('click', e => {
+  if (e.target.closest('#favBtn')) {
+    state.fav = state.fav === state.fuel ? null : state.fuel;
+    store.set('fav', state.fav); renderChips();
+    toast(state.fav ? `${fuelLabel()} sera toujours affiché en premier à l'ouverture` : 'Carburant prioritaire retiré');
+    return;
+  }
   const b = e.target.closest('.chip'); if (!b) return;
   state.fuel = b.dataset.k; store.set('fuel', state.fuel);
-  fuelsEl.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-checked', c === b));
+  renderChips();
   if (state.mode === 'near') load(); else applyCorridor(false);
 });
 $('#radius').value = state.radius;

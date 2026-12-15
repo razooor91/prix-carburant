@@ -130,3 +130,7 @@ button,input,select{font-family:inherit}
   .grab{display:none}
   .leaflet-control-attribution{margin-bottom:0}
 }
+
+.chip.favbtn{background:transparent;color:var(--fg);box-shadow:inset 0 0 0 1.5px var(--fg);opacity:.85}
+.detail details{margin-top:6px}
+.detail summary{color:var(--brand);font-weight:600;cursor:pointer;padding:4px 0}

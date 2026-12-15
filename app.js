@@ -55,6 +55,7 @@ if (qs.get('mode') === 'route') state.mode = 'route';
 /* ---------- Carte ---------- */
 const map = L.map('map', { zoomControl: false }).setView([state.center.lat, state.center.lon], 12);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+map.on('click', () => { if (state.activeId) closeCard(); });
 const markers = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map);
 const syncZoom = () => map.getContainer().classList.toggle('lowzoom', map.getZoom() < 14);
 map.on('zoomend', syncZoom); syncZoom();
@@ -315,27 +316,35 @@ function render(fit) {
     L.marker([s.geom.lat, s.geom.lon], { icon, zIndexOffset: s.id === state.activeId ? 2000 : isBest ? 1000 : (500 - rank), keyboard: false }).on('click', () => select(s.id, true)).addTo(markers);
   });
 
-  $('#list').innerHTML = list.length ? list.map(s => {
+  const view = s => {
     const u = ago(s.upd), br = brandOf(s), tier = tierOf(s.price, min, max);
-    const row = ([k, n]) => `<tr class="${k === state.fuel ? 'sel' : ''}"><td>${n}</td><td>${fmt(s[k + '_prix'])} €</td></tr>`;
-    const others = FUELS.filter(([k]) => k !== state.fuel && s[k + '_prix'] != null).map(row).join('');
-    const rows = row(FUELS.find(f => f[0] === state.fuel));
     const where = isRoute
       ? `<span class="tag km">km ${Math.round(s.along)}</span><span class="tag">${s.dist < .15 ? 'sur la route' : 'à ' + dkm(s.dist) + ' km'}</span>`
       : `<span class="tag km">${dkm(s.dist)} km</span>`;
     const d = (s.price - avg) * 100;
     const delta = Math.abs(d) < 0.05 ? '' : `<small class="${d < 0 ? 't-good' : 't-bad'}">${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(1).replace('.', ',')} c vs moy.</small>`;
-    const title1 = br || title(s.adresse), addr = br ? `${title(s.adresse)}, ${title(s.ville)}` : title(s.ville);
-    return `<li class="card${s === best ? ' best' : ''}${s.id === state.activeId ? ' active' : ''}" data-id="${s.id}">
-      ${badge(br)}
-      <div class="info"><b>${title1}</b><span class="addr">${addr}</span>
+    const head = `${badge(br)}
+      <div class="info"><b>${br || title(s.adresse)}</b><span class="addr">${br ? `${title(s.adresse)}, ${title(s.ville)}` : title(s.ville)}</span>
         <div class="meta">${s === best ? '<span class="tag best">Meilleur prix</span>' : ''}${where}${u && u.old ? `<span class="tag stale">${u.t}</span>` : ''}</div></div>
-      <div class="price"><strong class="t-${tier}">${fmt(s.price)}<i>€</i></strong>${delta}</div>
-      <div class="detail"><table>${rows}</table>${others ? `<details><summary>Autres carburants</summary><table>${others}</table></details>` : ''}
-        <div class="note">${u ? 'Prix relevé ' + u.t : ''}${s.horaires_automate_24_24 === 'Oui' ? ' · Automate 24h/24' : ''}</div>
-        <a class="go" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : "Y aller"}</a></div>
+      <div class="price"><strong class="t-${tier}">${fmt(s.price)}<i>€</i></strong>${delta}</div>`;
+    const go = `<a class="go" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Y aller'}</a>`;
+    return { u, head, go };
+  };
+  $('#list').innerHTML = list.length ? list.map(s => {
+    const { u, head, go } = view(s);
+    const row = ([k, n]) => `<tr class="${k === state.fuel ? 'sel' : ''}"><td>${n}</td><td>${fmt(s[k + '_prix'])} €</td></tr>`;
+    const others = FUELS.filter(([k]) => k !== state.fuel && s[k + '_prix'] != null).map(row).join('');
+    return `<li class="card${s === best ? ' best' : ''}${s.id === state.activeId ? ' active' : ''}${s.id === state.activeId && !state.fromMap ? ' open' : ''}" data-id="${s.id}">
+      ${head}
+      <div class="detail"><table>${row(FUELS.find(f => f[0] === state.fuel))}</table>${others ? `<details><summary>Autres carburants</summary><table>${others}</table></details>` : ''}
+        <div class="note">${u ? 'Prix relevé ' + u.t : ''}${s.horaires_automate_24_24 === 'Oui' ? ' · Automate 24h/24' : ''}</div>${go}</div>
     </li>`;
   }).join('') : `<li class="empty">${isRoute ? 'Aucune station sur ce trajet.<br>Élargissez la distance max.' : 'Aucune station dans ce rayon.<br>Essayez un rayon plus grand.'}</li>`;
+
+  // fiche flottante de la station touchée sur la carte (visible même panneau replié)
+  const pc = $('#pinCard'), sel = list.find(x => x.id === state.activeId);
+  if (sel && state.fromMap) { const v = view(sel); pc.innerHTML = `<button class="x" aria-label="Fermer">×</button><div class="pc-row">${v.head}</div>${v.go}`; pc.hidden = false; }
+  else pc.hidden = true;
 
   if (fit) {
     const top = $('#top').offsetHeight + 10, desk = innerWidth >= 800;
@@ -347,16 +356,33 @@ function render(fit) {
   }
   if (searchBtn) { searchBtn.remove(); searchBtn = null; }
 }
-function select(id, scroll) {
-  state.activeId = state.activeId === id ? null : id;
+function closeCard() {
+  state.activeId = null; state.fromMap = false;
+  if (state.prevSheet) { setSheet(state.prevSheet); state.prevSheet = null; }
+  render(false);
+}
+function select(id, fromMap) {
+  const same = state.activeId === id;
+  if (same) return closeCard();
+  const mobile = innerWidth < 800;
+  if (!(fromMap && mobile) && state.prevSheet) { setSheet(state.prevSheet); state.prevSheet = null; }
+  if (fromMap && mobile) { if (!state.prevSheet) state.prevSheet = sheetPx(); setSheet(110); }   // libère la carte
+  state.activeId = id; state.fromMap = !!fromMap;
   render(false);
   const s = cur().find(x => x.id === id);
-  if (state.activeId && s) {
-    map.panTo([s.geom.lat, s.geom.lon], { animate: true });
-    if (scroll && innerWidth < 800 && sheetPx() < peek()) setSheet(peek());
-    $(`.card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }
+  if (!s) return;
+  const pc = $('#pinCard');
+  if (fromMap && mobile && !pc.hidden) {
+    // place la pastille entre les boutons de carburant et la fiche flottante
+    const p = map.latLngToContainerPoint([s.geom.lat, s.geom.lon]), size = map.getSize();
+    const topY = $('.chips').getBoundingClientRect().bottom + 8, cardTop = innerHeight - 110 - 12 - pc.offsetHeight;
+    map.panBy([p.x - size.x / 2, p.y - ((topY + cardTop - 14) / 2 + 20)], { animate: true });
+  } else map.panTo([s.geom.lat, s.geom.lon], { animate: true });
+  if (!fromMap) $(`.card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
+$('#pinCard').addEventListener('click', e => {
+  if (e.target.closest('.x')) closeCard();
+});
 $('#list').addEventListener('click', e => {
   if (e.target.closest('a')) return;
   const c = e.target.closest('.card'); if (c) select(+c.dataset.id);
@@ -486,7 +512,7 @@ map.on('dragend', () => {
 /* ---------- Bottom sheet (glisser) ---------- */
 const sheet = $('#sheet');
 const peek = () => innerHeight * .42, full = () => innerHeight * .88, sheetPx = () => sheet.offsetHeight;
-function setSheet(px) { sheet.style.setProperty('--sheet-h', Math.round(px) + 'px'); }
+function setSheet(px) { document.documentElement.style.setProperty('--sheet-h', Math.round(px) + 'px'); }
 (() => {
   const g = $('#grab'); let y0 = null, h0, moved;
   g.addEventListener('pointerdown', e => { y0 = e.clientY; h0 = sheetPx(); moved = false; sheet.classList.add('dragging'); g.setPointerCapture(e.pointerId); });

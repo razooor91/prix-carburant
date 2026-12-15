@@ -50,12 +50,20 @@ const state = {
   center: store.get('center', { lat: 48.8566, lon: 2.3522, label: 'Paris' }),
   near: [], rt: null, activeId: null,
   A: store.get('A', null), B: store.get('B', null),
-  tank: store.get('tank', null),            // { cap: litres, level: % restant }
+  cars: store.get('cars', []),              // jusqu'à 2 véhicules : {name,brand,model,ver,fuel,conso,wltp,cap,capEst,level,manual}
+  car: store.get('car', 0),                 // véhicule actif
   favs: store.get('favs', {}),              // stations favorites { id: {id, adresse, ville, lat, lon} }
   hist: store.get('hist', {}),              // historique local des prix { id: [{d:'AAAA-MM-JJ', gazole:..}] }
   favList: [], follow: false, paused: false
 };
 if (qs.get('mode') === 'route') state.mode = 'route';
+(() => { // ancien « Mon plein » → véhicule
+  const t = store.get('tank', null);
+  if (!state.cars.length && t) { state.cars = [{ name: 'Mon véhicule', fuel: state.fuel, conso: null, cap: t.cap, level: t.level, manual: true }]; store.set('cars', state.cars); }
+  if (!state.cars[state.car]) state.car = 0;
+  const c = state.cars[state.car];
+  if (c && !FUELS.some(f => f[0] === qs.get('fuel')) && FUELS.some(f => f[0] === c.fuel)) state.fuel = c.fuel;
+})();
 
 /* ---------- Carte ---------- */
 const map = L.map('map', { zoomControl: false }).setView([state.center.lat, state.center.lon], 12);
@@ -269,7 +277,8 @@ function drawRoute() {
 /* ---------- Rendu ---------- */
 const cur = () => state.mode === 'near' ? state.near : state.mode === 'fav' ? state.favList : (state.rt ? state.rt.stations : []);
 const isFav = id => !!state.favs[id];
-const litres = () => state.tank ? Math.max(0, Math.round(state.tank.cap * (1 - state.tank.level / 100) * 10) / 10) : 0;
+const activeCar = () => state.cars[state.car] || null;
+const litres = () => { const c = activeCar(); return c && c.cap ? Math.max(0, Math.round(c.cap * (1 - (c.level ?? 20) / 100) * 10) / 10) : 0; };
 const eur2 = n => n.toFixed(2).replace('.', ',');
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -374,6 +383,14 @@ function render(fit) {
     saving.hidden = eco < 0.5;
     saving.textContent = L50 ? `Jusqu'à ${eur2(eco)} € d'économie sur votre plein de ${L50} L` : `Jusqu'à ${eur2(eco)} € d'économie sur un plein de 50 L`;
   } else { stats.hidden = true; saving.hidden = true; }
+  const trip = $('#trip'), car = activeCar();
+  if (isRoute && state.rt && all.length) {
+    trip.hidden = false;
+    if (car && car.conso) {
+      const lt = state.rt.dist * car.conso / 100;
+      trip.innerHTML = `<b>🚗 Coût du trajet</b> · ${Math.round(state.rt.dist)} km ≈ ${lt.toFixed(1).replace('.', ',')} L (${car.conso.toString().replace('.', ',')} L/100)<div class="tripc"><span><small>au meilleur prix</small><b>${eur2(lt * min)} €</b></span><span><small>au prix moyen</small><b>${eur2(lt * avg)} €</b></span><span><small>économie</small><b class="t-good">${eur2(lt * (avg - min))} €</b></span></div>`;
+    } else trip.innerHTML = '<b>🚗 Coût du trajet</b> · <a href="#" id="tripAdd">ajoutez votre véhicule</a> pour estimer le coût de ce trajet.';
+  } else trip.hidden = true;
 
   markers.clearLayers();
   const rankOf = new Map(byPrice.map((s, i) => [s.id, i]));
@@ -601,12 +618,22 @@ new ResizeObserver(syncTop).observe($('#top'));
 const fuelsEl = $('#fuels');
 function renderChips() {
   fuelsEl.innerHTML = FUELS.map(([k, n]) => `<button class="chip" role="radio" data-k="${k}" aria-checked="${k === state.fuel}">${k === state.fav ? '★ ' : ''}${n}</button>`).join('')
-    + `<button class="chip tankbtn" id="tankBtn" title="Calculer le prix de votre plein">⛽ ${litres() ? litres() + ' L' : 'Mon plein'}</button>`
+    + state.cars.map((c, i) => `<button class="chip carchip${i === state.car ? ' on' : ''}" data-car="${i}" title="${i === state.car ? 'Modifier ce véhicule' : 'Utiliser ce véhicule'}">🚗 ${esc(c.name)}${i === state.car && litres() ? ' · ' + litres() + ' L' : ''}</button>`).join('')
+    + (state.cars.length < 2 ? `<button class="chip tankbtn" id="tankBtn" title="Ajouter un véhicule">🚗 ${state.cars.length ? '＋ 2ᵉ véhicule' : 'Mon véhicule'}</button>` : '')
     + `<button class="chip favbtn" id="favBtn" aria-label="Définir comme carburant prioritaire" title="Définir ce carburant comme prioritaire">${state.fav === state.fuel ? '★ Prioritaire' : '☆ Prioritaire'}</button>`;
 }
 renderChips();
 fuelsEl.addEventListener('click', e => {
-  if (e.target.closest('#tankBtn')) return openTank();
+  if (e.target.closest('#tankBtn')) return openCar(state.cars.length);
+  const cc = e.target.closest('[data-car]');
+  if (cc) {
+    const i = +cc.dataset.car;
+    if (i === state.car) return openCar(i);
+    state.car = i; store.set('car', i);
+    const c = activeCar(); if (c && FUELS.some(f => f[0] === c.fuel)) { state.fuel = c.fuel; store.set('fuel', c.fuel); }
+    renderChips(); toast(`Véhicule : ${c.name}`);
+    return state.mode === 'near' ? load() : state.mode === 'fav' ? loadFavs() : applyCorridor(false);
+  }
   if (e.target.closest('#favBtn')) {
     state.fav = state.fav === state.fuel ? null : state.fuel;
     store.set('fav', state.fav); renderChips();
@@ -661,22 +688,87 @@ if (state.mode === 'near') { if (!store.get('center_set', false) || qs.get('sour
 store.set('center_set', true);
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-/* ---------- Mon plein (capacité + niveau → litres à mettre → coût par station) ---------- */
+/* ---------- Mes véhicules (2 max) : Marque → Modèle → Motorisation ---------- */
 const tm = $('#tankModal');
-function tankPreview() {
-  const cap = Math.max(5, Math.min(200, +$('#tkCap').value || 50)), lvl = +$('#tkLvl').value;
+let CATALOG = null, editing = 0, draft = null;
+const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+// Aucune base ouverte ne donne la contenance du réservoir : estimation depuis la conso (à vérifier par l'utilisateur)
+function estCap(wltp, fuel, kind) {
+  if (kind === 'hr') return 45;
+  const k = fuel === 'gazole' ? 11 : kind === 'hnr' ? 9.5 : 8.5;
+  return Math.max(35, Math.min(95, Math.round(wltp * k / 5) * 5));
+}
+async function loadCatalog() {
+  if (CATALOG) return CATALOG;
+  try { CATALOG = (await getJSON('vehicles.json', { tries: 2, timeout: 12000 })).b || []; } catch { CATALOG = []; }
+  return CATALOG;
+}
+const opt = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
+function carPreview() {
+  const cap = Math.max(5, Math.min(200, num($('#tkCap').value) || 50)), lvl = +$('#tkLvl').value;
   $('#tkLvlTxt').textContent = lvl + ' %';
   $('#tkRes').innerHTML = `Il vous faut environ <b>${(Math.round(cap * (1 - lvl / 100) * 10) / 10).toString().replace('.', ',')} L</b> pour faire le plein.`;
+  $('#tkEst').hidden = !draft.capEst;
+  $('#cmHr').hidden = draft.kind !== 'hr';
 }
-function openTank() {
-  $('#tkCap').value = state.tank ? state.tank.cap : 50; $('#tkLvl').value = state.tank ? state.tank.level : 20;
-  tankPreview(); tm.hidden = false;
+function fillModels() {
+  const b = CATALOG.find(x => x.n === $('#cmBrand').value), man = $('#cmBrand').value === '__man';
+  $('#cmManual').hidden = !man; $('#cmFunnel').hidden = man;
+  $('#cmModel').innerHTML = opt('', b ? 'Choisir le modèle…' : '—') + (b ? b.m.map(m => opt(m.n, m.n)).join('') : '');
+  $('#cmModel').disabled = !b; fillVers();
 }
-$('#tkCap').addEventListener('input', tankPreview); $('#tkLvl').addEventListener('input', tankPreview);
+function fillVers() {
+  const b = CATALOG.find(x => x.n === $('#cmBrand').value), m = b && b.m.find(x => x.n === $('#cmModel').value);
+  $('#cmVer').innerHTML = opt('', m ? 'Choisir la motorisation…' : '—') + (m ? m.v.map((v, i) => opt(i, `${v[0]} · ${v[1] === 'gazole' ? 'Diesel' : v[1] === 'e85' ? 'E85' : 'Essence'}${v[3] === 'hnr' ? ' · hybride' : v[3] === 'hr' ? ' · hybride rechargeable' : v[3] === 'gpl' ? ' · GPL' : ''}`)).join('') : '');
+  $('#cmVer').disabled = !m;
+}
+function pickVer() {
+  const b = CATALOG.find(x => x.n === $('#cmBrand').value), m = b && b.m.find(x => x.n === $('#cmModel').value), v = m && m.v[+$('#cmVer').value];
+  if (!v) return;
+  Object.assign(draft, { name: `${b.n} ${m.n}`, brand: b.n, model: m.n, ver: v[0], fuel: v[1], wltp: v[2], kind: v[3], manual: false });
+  draft.conso = Math.round(v[2] * (v[3] === 'hr' ? 1 : 1.15) * 10) / 10;       // consommation réelle ≈ WLTP + 15 %
+  draft.cap = estCap(v[2], v[1], v[3]); draft.capEst = true;
+  $('#cmConso').value = draft.conso; $('#tkCap').value = draft.cap; carPreview();
+}
+async function openCar(i) {
+  editing = i;
+  const c = state.cars[i];
+  draft = c ? { ...c } : { name: '', fuel: state.fuel, conso: 6.5, cap: 50, capEst: false, level: 20, manual: false };
+  $('#cmTitle').textContent = c ? `Véhicule ${i + 1}` : `Ajouter un véhicule (${i + 1}/2)`;
+  $('#tkOff').hidden = !c;
+  $('#tkLvl').value = draft.level ?? 20; $('#tkCap').value = draft.cap || 50; $('#cmConso').value = draft.conso || '';
+  $('#cmName').value = draft.manual ? draft.name : ''; $('#cmFuel').innerHTML = FUELS.map(([k, n]) => opt(k, n, k === draft.fuel)).join('');
+  tm.hidden = false;
+  const cat = await loadCatalog();
+  $('#cmBrand').innerHTML = opt('', 'Choisir la marque…') + cat.map(b => opt(b.n, b.n, !draft.manual && b.n === draft.brand)).join('') + opt('__man', 'Autre véhicule (saisie manuelle)', !!(c && draft.manual));
+  fillModels();
+  if (c && !c.manual) {
+    $('#cmModel').value = c.model; fillVers();
+    const m = cat.find(x => x.n === c.brand)?.m.find(x => x.n === c.model), idx = m ? m.v.findIndex(v => v[0] === c.ver && v[1] === c.fuel) : -1;
+    if (idx >= 0) $('#cmVer').value = idx;
+  }
+  carPreview();
+}
+$('#cmBrand').onchange = () => { fillModels(); if ($('#cmBrand').value === '__man') { draft.manual = true; draft.brand = draft.model = draft.ver = null; draft.capEst = false; draft.kind = ''; } carPreview(); };
+$('#cmModel').onchange = () => { fillVers(); };
+$('#cmVer').onchange = pickVer;
+$('#tkCap').addEventListener('input', () => { draft.capEst = false; carPreview(); });
+$('#cmConso').addEventListener('input', () => { draft.conso = num($('#cmConso').value); });
+$('#tkLvl').addEventListener('input', carPreview);
 $('#tkSave').onclick = () => {
-  state.tank = { cap: Math.max(5, Math.min(200, +$('#tkCap').value || 50)), level: +$('#tkLvl').value };
-  store.set('tank', state.tank); tm.hidden = true; renderChips(); render(false);
-  toast(`Prix calculés pour un plein de ${litres()} L`);
+  const cap = Math.max(5, Math.min(200, num($('#tkCap').value) || 50)), conso = num($('#cmConso').value);
+  const man = $('#cmBrand').value === '__man';
+  if (!man && !draft.model) return toast('Choisissez marque, modèle et motorisation (ou « Autre véhicule »)');
+  if (man) { draft.manual = true; draft.fuel = $('#cmFuel').value; draft.name = $('#cmName').value.trim() || 'Mon véhicule'; }
+  const car = { name: draft.name, brand: draft.brand || null, model: draft.model || null, ver: draft.ver || null, fuel: draft.fuel, conso: conso > 0 ? Math.min(conso, 40) : null, wltp: draft.wltp || null, kind: draft.kind || '', cap, capEst: !!draft.capEst, level: +$('#tkLvl').value, manual: !!draft.manual };
+  state.cars[editing] = car; state.car = editing; store.set('cars', state.cars); store.set('car', state.car);
+  state.fuel = car.fuel; store.set('fuel', car.fuel);
+  tm.hidden = true; renderChips(); toast(`${car.name} enregistré · plein de ${litres()} L`);
+  state.mode === 'near' ? load() : state.mode === 'fav' ? loadFavs() : applyCorridor(false);
 };
-$('#tkOff').onclick = () => { state.tank = null; store.set('tank', null); tm.hidden = true; renderChips(); render(false); };
+$('#tkOff').onclick = () => {
+  state.cars.splice(editing, 1); state.car = 0; store.set('cars', state.cars); store.set('car', 0);
+  tm.hidden = true; renderChips(); render(false);
+};
+tm.addEventListener('click', e => { if (e.target === tm) tm.hidden = true; });
 tm.addEventListener('click', e => { if (e.target === tm) tm.hidden = true; });

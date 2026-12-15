@@ -37,3 +37,10 @@ Solution sans compte développeur : l'app gratuite **Scriptable**.
 4. Autorisez la localisation « Toujours » ou « Lors de l'utilisation » pour Scriptable.
 Il affiche les 2–3 stations les moins chères autour de vous et ouvre la PWA au toucher.
 (Un vrai widget natif App Store nécessiterait une app Swift + compte Apple Developer, 99 €/an.)
+
+
+## 🚗 Véhicules (2 par personne)
+Menu en entonnoir Marque → Modèle → Motorisation, ou saisie manuelle. Stocké sur l'appareil uniquement.
+- Consommation : base ouverte ADEME *Car Labelling* (WLTP, +15 % pour l'usage réel), régénérée chaque semaine dans `vehicles.json` (`scripts/build_vehicles.py`). Modèles récents seulement.
+- **Réservoir : aucune base ouverte ne le publie** → estimation depuis la consommation, toujours modifiable.
+- Onglet Itinéraire : coût du trajet ; listes : coût du plein par station.

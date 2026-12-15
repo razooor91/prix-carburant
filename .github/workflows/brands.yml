@@ -1,4 +1,4 @@
-name: Mettre à jour les enseignes
+name: Mettre à jour les données (enseignes + véhicules)
 
 on:
   workflow_dispatch:
@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - scripts/build_brands.py
+      - scripts/build_vehicles.py
       - .github/workflows/brands.yml
 
 permissions:
@@ -19,15 +20,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Construire brands.json
         run: python3 scripts/build_brands.py brands.json
+      - name: Construire vehicles.json
+        continue-on-error: true
+        run: python3 scripts/build_vehicles.py vehicles.json
       - name: Publier si modifié
         run: |
-          if git diff --quiet -- brands.json 2>/dev/null && [ -f brands.json ] && git ls-files --error-unmatch brands.json >/dev/null 2>&1; then
-            echo "Aucun changement"; exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add brands.json
-          git commit -m "Mise à jour automatique des enseignes"
+          git add brands.json vehicles.json
+          if git diff --cached --quiet; then echo "Aucun changement"; exit 0; fi
+          git commit -m "Mise à jour automatique des données (enseignes, véhicules)"
           for i in 1 2 3; do
             git pull --rebase -X theirs origin main && git push && exit 0
             sleep 5

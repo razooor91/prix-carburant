@@ -64,6 +64,7 @@
   </div>
   <div class="scroll">
     <div id="stats" class="stats" hidden></div>
+    <div id="trip" class="trip" hidden></div>
     <div id="saving" class="saving" hidden></div>
     <ul id="list" class="list"></ul>
   </div>
@@ -72,13 +73,26 @@
 
 <button id="follow" class="fab" aria-pressed="false" title="Me suivre" aria-label="Me suivre"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 2 4.5 20.3a.7.7 0 0 0 1 .9L12 18l6.5 3.2a.7.7 0 0 0 1-.9z"/></svg></button>
 <div id="tankModal" class="modal" hidden><div class="modal-card">
-  <h3>Mon plein</h3>
-  <label class="fld">Capacité du réservoir<span><input id="tkCap" type="number" inputmode="numeric" min="5" max="200" value="50"> L</span></label>
-  <label class="fld">Niveau actuel <b id="tkLvlTxt">20 %</b></label>
+  <h3 id="cmTitle">Mon véhicule</h3>
+  <div id="cmFunnel">
+    <label class="fld col">Marque<select id="cmBrand"></select></label>
+    <label class="fld col">Modèle<select id="cmModel" disabled></select></label>
+    <label class="fld col">Motorisation<select id="cmVer" disabled></select></label>
+  </div>
+  <div id="cmManual" hidden>
+    <label class="fld col">Nom du véhicule<input id="cmName" type="text" maxlength="24" placeholder="Ex. Clio 2015"></label>
+    <label class="fld col">Carburant<select id="cmFuel"></select></label>
+  </div>
+  <div class="two">
+    <label class="fld col">Consommation<span class="unit"><input id="cmConso" type="number" inputmode="decimal" step="0.1" min="2" max="40"> L/100 km</span></label>
+    <label class="fld col">Réservoir<span class="unit"><input id="tkCap" type="number" inputmode="numeric" min="5" max="200" value="50"> L</span></label>
+  </div>
+  <p id="tkEst" class="tk-note warn" hidden>≈ Capacité <b>estimée</b> (aucune base ouverte ne la publie) : vérifiez-la dans votre carnet et corrigez si besoin. La consommation est la valeur officielle WLTP +15 % (usage réel).</p>
+  <p id="cmHr" class="tk-note warn" hidden>Hybride rechargeable : la consommation dépend de vos recharges, ajustez-la.</p>
+  <label class="fld">Niveau actuel du réservoir <b id="tkLvlTxt">20 %</b></label>
   <input id="tkLvl" type="range" min="0" max="100" step="5" value="20">
   <p id="tkRes" class="tk-res"></p>
-  <p class="tk-note">Les prix des stations sont alors affichés pour ce plein (en euros) et non plus seulement au litre.</p>
-  <div class="modal-actions"><button id="tkOff" class="pill" type="button">Désactiver</button><button id="tkSave" class="go-btn" type="button">Enregistrer</button></div>
+  <div class="modal-actions"><button id="tkOff" class="pill" type="button">Supprimer</button><button id="tkSave" class="go-btn" type="button">Enregistrer</button></div>
 </div></div>
 <div id="pinCard" class="pincard" hidden></div>
 <div id="toast" class="toast" hidden></div>

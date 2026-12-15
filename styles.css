@@ -116,20 +116,14 @@ button,input,select{font-family:inherit}
 .pin.best::after{border-top-color:#fff}
 .pin.sel{background:var(--fg);color:var(--bg);border-color:var(--fg)}
 .pin.sel::after{border-top-color:var(--fg)}
-.lowzoom .pin:not(.top):not(.best):not(.sel){font-size:0;padding:0;width:10px;height:10px;border-radius:50%;border-width:2px;background:var(--c);transform:translate(-50%,-50%);box-shadow:0 1px 3px rgba(0,0,0,.4)}
-.lowzoom .pin:not(.top):not(.best):not(.sel)::after{display:none}
+.lowzoom .pin:not(.lead):not(.best):not(.sel){font-size:0;padding:0;width:10px;height:10px;border-radius:50%;border-width:2px;background:var(--c);transform:translate(-50%,-50%);box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.lowzoom .pin:not(.lead):not(.best):not(.sel)::after{display:none}
 .pin-ab{width:30px;height:30px;border-radius:50%;color:#fff;font:800 14px/30px sans-serif;text-align:center;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.4);transform:translate(-50%,-50%);position:absolute}
 .me{width:18px;height:18px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 8px rgba(37,99,235,.22)}
 .toast{position:fixed;z-index:900;left:50%;top:calc(var(--safe-t) + var(--top-h,110px) + 12px);transform:translateX(-50%);background:#0f172a;color:#fff;padding:11px 18px;border-radius:14px;font-size:14px;max-width:90vw;text-align:center;box-shadow:var(--shadow)}
 .leaflet-control-zoom{display:none}
 .leaflet-control-attribution{font-size:9px;margin-bottom:calc(var(--sheet-h,var(--sheet-peek)) + 2px)}
 
-@media (min-width:800px){
-  .top{width:440px}
-  .sheet{left:auto;right:0;width:440px;top:0;height:100%!important;max-height:none;border-radius:0}
-  .grab{display:none}
-  .leaflet-control-attribution{margin-bottom:0}
-}
 
 .chip.favbtn{background:transparent;color:var(--fg);box-shadow:inset 0 0 0 1.5px var(--fg);opacity:.85}
 .detail details{margin-top:6px}
@@ -140,9 +134,44 @@ button,input,select{font-family:inherit}
 .pincard .pc-row{display:grid;grid-template-columns:48px 1fr auto;gap:12px;align-items:center}
 .pincard .x{position:absolute;top:-12px;right:-6px;width:30px;height:30px;border-radius:50%;border:0;background:var(--fg);color:var(--bg);font-size:18px;line-height:1;cursor:pointer;box-shadow:var(--shadow-s)}
 .pincard .go{margin-top:10px}
-@media (min-width:800px){.pincard{left:12px;right:auto;width:416px;bottom:20px}}
 
 .leaflet-marker-icon.leaflet-interactive .pin{pointer-events:auto;cursor:pointer}
 /* zone de toucher plus large que la pastille (doigt) */
 .pin::before{content:"";position:absolute;inset:-8px -6px -12px}
-.lowzoom .pin:not(.top):not(.best):not(.sel)::before{inset:-12px}
+.lowzoom .pin:not(.lead):not(.best):not(.sel)::before{inset:-12px}
+
+.brandbar{display:none}
+.pill.here{position:fixed;z-index:700;left:50%;transform:translateX(-50%);top:calc(var(--safe-t) + var(--top-h,110px) + 8px);box-shadow:var(--shadow)}
+
+/* ================= BUREAU : barre latérale + carte ================= */
+@media (min-width:900px){
+  :root{--side:440px}
+  #map{left:var(--side)}
+  .top{width:var(--side);padding:20px 20px 0;background:var(--bg);z-index:700;pointer-events:auto}
+  .brandbar{display:flex;align-items:center;gap:12px;margin-bottom:16px;color:var(--brand)}
+  .brandbar b{display:block;font-size:22px;letter-spacing:-.02em;color:var(--fg)}
+  .brandbar small{display:block;color:var(--muted);font-size:12.5px;margin-top:1px}
+  .tabs{box-shadow:none;border:1px solid var(--line);background:var(--card)}
+  .tabs button:not([aria-selected=true]):hover{background:var(--bg)}
+  .search,.route{box-shadow:none;border:1px solid var(--line);background:var(--card);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .search:focus-within{border-color:var(--brand)}
+  .chips{flex-wrap:wrap;overflow:visible;padding:2px 0 10px}
+  .chip:hover{transform:translateY(-1px);box-shadow:0 3px 8px rgba(15,23,42,.18)}
+  .sheet{left:0;right:auto;width:var(--side);top:var(--top-h,230px);bottom:0;height:auto!important;max-height:none;border-radius:0;
+    box-shadow:none;border-right:1px solid var(--line);border-top:1px solid var(--line);z-index:650;transition:none}
+  .grab{display:none}
+  .sheet-head{padding-top:14px}
+  .list{padding-bottom:12px}
+  .card{transition:transform .12s,box-shadow .12s}
+  .card:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(15,23,42,.16)}
+  .scroll{scrollbar-width:thin}
+  .leaflet-control-zoom{display:block;border:0!important;box-shadow:var(--shadow)!important;border-radius:12px;overflow:hidden;margin:0 18px 28px 0!important}
+  .leaflet-control-zoom a{width:38px!important;height:38px!important;line-height:38px!important;font-size:20px;color:var(--fg);background:var(--card)}
+  .leaflet-control-attribution{margin-bottom:0}
+  .pincard{left:calc(var(--side) + 20px);right:auto;width:420px;bottom:28px;transition:none}
+  .toast{left:calc(50% + var(--side) / 2);top:20px}
+  .pill.here{left:calc(50% + var(--side) / 2);top:20px}
+  .pin{transition:transform .1s}
+  .pin:not(.sel):hover{z-index:900!important;transform:translate(-50%,calc(-100% - 9px)) scale(1.08)}
+  .lowzoom .pin:not(.lead):not(.best):not(.sel):hover{transform:translate(-50%,-50%) scale(1.5)}
+}

@@ -30,6 +30,7 @@ async function getJSON(url, { tries = 3, timeout = 15000 } = {}) {
 const FUELS = [['gazole', 'Gazole'], ['e10', 'SP95-E10'], ['sp95', 'SP95'], ['sp98', 'SP98'], ['e85', 'E85'], ['gplc', 'GPLc']];
 const FIELDS = ['id', 'adresse', 'ville', 'geom', 'horaires_automate_24_24', ...FUELS.flatMap(([k]) => [k + '_prix', k + '_maj'])].join(',');
 const $ = s => document.querySelector(s);
+const DESK = matchMedia('(min-width: 900px)'), isDesk = () => DESK.matches;
 const store = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem('c_' + k)) ?? d; } catch { return d; } },
   set: (k, v) => { try { localStorage.setItem('c_' + k, JSON.stringify(v)); } catch {} }
@@ -54,6 +55,7 @@ if (qs.get('mode') === 'route') state.mode = 'route';
 
 /* ---------- Carte ---------- */
 const map = L.map('map', { zoomControl: false }).setView([state.center.lat, state.center.lon], 12);
+L.control.zoom({ position: 'bottomright', zoomInTitle: 'Zoomer', zoomOutTitle: 'Dézoomer' }).addTo(map);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
 map.on('click', () => { if (state.activeId) closeCard(); });
 const markers = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map);
@@ -233,7 +235,7 @@ async function searchRoute() {
     state.rt = { a, b, dist: route.distance / 1000, dur: route.duration, line: route.geometry.coordinates.map(([lo, la]) => [la, lo]), prep: prepare(route.geometry.coordinates), all, stations: [] };
     state.activeId = null;
     collapseRoute(true); drawRoute(); applyCorridor(true);
-    if (innerWidth < 800) setSheet(peek());
+    if (!isDesk()) setSheet(peek());
     $('#qa').blur(); $('#qb').blur();
   } catch (e) {
     toast(e.message || 'Erreur', 5000);
@@ -311,7 +313,7 @@ function render(fit) {
     const isBest = s === best, rank = rankOf.get(s.id);
     const icon = L.divIcon({
       className: '', iconSize: [0, 0],
-      html: `<div class="pin${isBest ? ' best' : ''}${rank < 15 ? ' top' : ''}${s.id === state.activeId ? ' sel' : ''}" style="--c:${colorFor(s.price, min, max)}">${isBest ? '★ ' : ''}${fmt(s.price)}</div>`
+      html: `<div class="pin${isBest ? ' best' : ''}${rank < 15 ? ' lead' : ''}${s.id === state.activeId ? ' sel' : ''}" style="--c:${colorFor(s.price, min, max)}">${isBest ? '★ ' : ''}${fmt(s.price)}</div>`
     });
     L.marker([s.geom.lat, s.geom.lon], { icon, zIndexOffset: s.id === state.activeId ? 2000 : isBest ? 1000 : (500 - rank), keyboard: false }).on('click', () => select(s.id, true)).addTo(markers);
   });
@@ -347,8 +349,8 @@ function render(fit) {
   else pc.hidden = true;
 
   if (fit) {
-    const top = $('#top').offsetHeight + 10, desk = innerWidth >= 800;
-    const opt = desk ? { paddingTopLeft: [440, top], paddingBottomRight: [30, 30] } : { paddingTopLeft: [20, top], paddingBottomRight: [20, peek() + 20] };
+    const top = $('#top').offsetHeight + 10, desk = isDesk();
+    const opt = desk ? { paddingTopLeft: [50, 50], paddingBottomRight: [50, 50] } : { paddingTopLeft: [20, top], paddingBottomRight: [20, peek() + 20] };
     let pts;
     if (isRoute) pts = state.rt.line;
     else { pts = byPrice.slice(0, 30).map(s => [s.geom.lat, s.geom.lon]); pts.push([state.center.lat, state.center.lon]); }
@@ -364,7 +366,7 @@ function closeCard() {
 function select(id, fromMap) {
   const same = state.activeId === id;
   if (same) return closeCard();
-  const mobile = innerWidth < 800;
+  const mobile = !isDesk();
   if (!(fromMap && mobile) && state.prevSheet) { setSheet(state.prevSheet); state.prevSheet = null; }
   if (fromMap && mobile) { if (!state.prevSheet) state.prevSheet = sheetPx(); setSheet(110); }   // libère la carte
   state.activeId = id; state.fromMap = !!fromMap;
@@ -477,7 +479,7 @@ new ResizeObserver(syncTop).observe($('#top'));
 const fuelsEl = $('#fuels');
 function renderChips() {
   fuelsEl.innerHTML = FUELS.map(([k, n]) => `<button class="chip" role="radio" data-k="${k}" aria-checked="${k === state.fuel}">${k === state.fav ? '★ ' : ''}${n}</button>`).join('')
-    + `<button class="chip favbtn" id="favBtn" aria-label="Carburant prioritaire">${state.fav === state.fuel ? '★ Prioritaire' : '☆ Définir comme prioritaire'}</button>`;
+    + `<button class="chip favbtn" id="favBtn" aria-label="Définir comme carburant prioritaire" title="Définir ce carburant comme prioritaire">${state.fav === state.fuel ? '★ Prioritaire' : '☆ Prioritaire'}</button>`;
 }
 renderChips();
 fuelsEl.addEventListener('click', e => {
@@ -502,9 +504,8 @@ map.on('dragend', () => {
   if (state.mode !== 'near') return;
   const c = map.getCenter();
   if (km(c.lat, c.lng, state.center.lat, state.center.lon) < Math.max(2, state.radius * .6) || searchBtn) return;
-  searchBtn = L.DomUtil.create('button', 'pill');
+  searchBtn = L.DomUtil.create('button', 'pill here');
   searchBtn.textContent = 'Rechercher dans cette zone';
-  searchBtn.style.cssText = 'position:fixed;z-index:700;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + var(--top-h,110px) + 8px);box-shadow:0 2px 10px #0004';
   searchBtn.onclick = () => { const m = map.getCenter(); setCenter(m.lat, m.lng, 'cette zone', false); };
   document.body.appendChild(searchBtn);
 });

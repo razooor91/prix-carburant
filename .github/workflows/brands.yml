@@ -1,0 +1,31 @@
+name: Mettre à jour les enseignes
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"        # chaque lundi, 04:17 UTC
+  push:
+    paths:
+      - scripts/build_brands.py
+      - .github/workflows/brands.yml
+
+permissions:
+  contents: write
+
+jobs:
+  brands:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire brands.json
+        run: python3 scripts/build_brands.py brands.json
+      - name: Publier si modifié
+        run: |
+          if git diff --quiet -- brands.json 2>/dev/null && [ -f brands.json ] && git ls-files --error-unmatch brands.json >/dev/null 2>&1; then
+            echo "Aucun changement"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add brands.json
+          git commit -m "Mise à jour automatique des enseignes"
+          git push

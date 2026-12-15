@@ -59,6 +59,30 @@ const syncZoom = () => map.getContainer().classList.toggle('lowzoom', map.getZoo
 map.on('zoomend', syncZoom); syncZoom();
 let meMarker = null, searchBtn = null;
 
+/* ---------- Enseignes (brands.json, construit chaque semaine par GitHub Actions) ---------- */
+let BRANDS = null;
+getJSON('brands.json', { tries: 2, timeout: 10000 }).then(j => { BRANDS = j; if (cur().length) render(false); }).catch(() => {});
+const brandOf = s => (BRANDS && BRANDS.b[s.id] != null) ? BRANDS.n[BRANDS.b[s.id]] : null;
+const BRAND_STYLE = [
+  ['totalenergies', '#e11d2e', '#fff', 'TE'], ['leclerc', '#0b5ed7', '#fff', 'E.L'], ['intermarch', '#e30613', '#fff', 'iM'],
+  ['carrefour', '#1d4ed8', '#fff', 'C'], ['auchan', '#e2001a', '#fff', 'A'], ['syst', '#e2231a', '#fff', 'U'],
+  ['esso', '#0b3d91', '#fff', 'E'], ['shell', '#ffd500', '#c8102e', 'S'], ['bp', '#00923f', '#fff', 'bp'],
+  ['avia', '#0c4da2', '#fff', 'AV'], ['casino', '#00a550', '#fff', 'C'], ['netto', '#ffd400', '#222', 'N'],
+  ['cora', '#e30613', '#fff', 'co'], ['elan', '#f58220', '#fff', 'EL'], ['eni', '#ffd500', '#222', 'eni'],
+  ['dyneff', '#0067b1', '#fff', 'D'], ['vito', '#e30613', '#fff', 'V'], ['lidl', '#0050aa', '#fff', 'L'],
+  ['colruyt', '#e30613', '#fff', 'C'], ['sherpa', '#e30613', '#fff', 'S'], ['monoprix', '#e30613', '#fff', 'M'], ['match', '#e30613', '#fff', 'M']
+];
+const PUMP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M3 21h12M4 10h10"/><path d="M14 8h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg>';
+function badge(name) {
+  if (!name) return `<div class="badge" style="background:var(--bg);color:var(--muted)">${PUMP}</div>`;
+  const n = name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const b = BRAND_STYLE.find(x => n.includes(x[0]));
+  if (b) return `<div class="badge" style="background:${b[1]};color:${b[2]}">${b[3]}</div>`;
+  let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  const ini = name.split(/[\s'-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+  return `<div class="badge" style="background:hsl(${h} 55% 42%);color:#fff">${esc(ini)}</div>`;
+}
+
 /* ---------- Utilitaires ---------- */
 const fmt = n => n.toFixed(3).replace('.', ',');
 const rad = Math.PI / 180;
@@ -241,9 +265,13 @@ function sorted() {
   a.sort(state.sort === 'price' ? (x, y) => x.price - y.price || x[by] - y[by] : (x, y) => x[by] - y[by]);
   return a;
 }
+function tierOf(price, min, max) {
+  const t = max === min ? 0 : (price - min) / (max - min);
+  return t < .34 ? 'good' : t < .67 ? 'mid' : 'bad';
+}
 function colorFor(price, min, max) {
   const t = max === min ? 0 : (price - min) / (max - min);
-  return t < .34 ? '#16a34a' : t < .67 ? '#d97706' : '#dc2626';
+  return t < .34 ? '#16a34a' : t < .67 ? '#f59e0b' : '#dc2626';
 }
 function dirLink(s) {
   const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent), st = `${s.geom.lat},${s.geom.lon}`;
@@ -257,13 +285,23 @@ function dirLink(s) {
 function render(fit) {
   const isRoute = state.mode === 'route', all = cur(), list = sorted().slice(0, 250), label = fuelLabel();
   if (isRoute && !state.rt) { markers.clearLayers(); return; }
-  $('#count').textContent = all.length ? `${all.length} station${all.length > 1 ? 's' : ''} · ${label}` : `Aucune station ${label}`;
+  $('#count').textContent = all.length ? `${all.length} station${all.length > 1 ? 's' : ''}` : 'Aucune station';
   $('#where').textContent = isRoute
-    ? `${state.rt.a.label.split(',')[0]} → ${state.rt.b.label.split(',')[0]} · ${Math.round(state.rt.dist)} km · ${dur(state.rt.dur)}`
-    : `Autour de ${state.center.label || 'ma position'} · ${state.radius} km`;
+    ? `${label} · ${state.rt.a.label.split(',')[0]} → ${state.rt.b.label.split(',')[0]} · ${Math.round(state.rt.dist)} km · ${dur(state.rt.dur)}`
+    : `${label} · autour de ${state.center.label || 'ma position'} · ${state.radius} km`;
   $('#sort').textContent = state.sort === 'price' ? '↑ Prix' : (isRoute ? '↑ Sur la route' : '↑ Distance');
   const prices = all.map(s => s.price), min = Math.min(...prices), max = Math.max(...prices);
   const byPrice = [...all].sort((a, b) => a.price - b.price), best = byPrice[0];
+
+  const avg = prices.reduce((x, y) => x + y, 0) / (prices.length || 1);
+  const stats = $('#stats'), saving = $('#saving');
+  if (all.length > 1) {
+    stats.hidden = false;
+    stats.innerHTML = `<div class="stat min"><small>Moins cher</small><b>${fmt(min)}</b></div><div class="stat"><small>Moyenne</small><b>${fmt(avg)}</b></div><div class="stat"><small>Plus cher</small><b>${fmt(max)}</b></div>`;
+    const eco = (avg - min) * 50;
+    saving.hidden = eco < 0.5;
+    saving.textContent = `Jusqu'à ${eco.toFixed(2).replace('.', ',')} € d'économie sur un plein de 50 L`;
+  } else { stats.hidden = true; saving.hidden = true; }
 
   markers.clearLayers();
   const rankOf = new Map(byPrice.map((s, i) => [s.id, i]));
@@ -271,26 +309,29 @@ function render(fit) {
     const isBest = s === best, rank = rankOf.get(s.id);
     const icon = L.divIcon({
       className: '', iconSize: [0, 0],
-      html: `<div class="pin${isBest ? ' best' : ''}${rank < 15 ? ' top' : ''}${s.id === state.activeId ? ' sel' : ''}" style="--c:${colorFor(s.price, min, max)}">${fmt(s.price)}</div>`
+      html: `<div class="pin${isBest ? ' best' : ''}${rank < 15 ? ' top' : ''}${s.id === state.activeId ? ' sel' : ''}" style="--c:${colorFor(s.price, min, max)}">${isBest ? '★ ' : ''}${fmt(s.price)}</div>`
     });
-    L.marker([s.geom.lat, s.geom.lon], { icon, zIndexOffset: isBest ? 1000 : (500 - rank), keyboard: false }).on('click', () => select(s.id, true)).addTo(markers);
+    L.marker([s.geom.lat, s.geom.lon], { icon, zIndexOffset: s.id === state.activeId ? 2000 : isBest ? 1000 : (500 - rank), keyboard: false }).on('click', () => select(s.id, true)).addTo(markers);
   });
 
-  $('#list').innerHTML = list.length ? list.map((s, i) => {
-    const u = ago(s.upd);
+  $('#list').innerHTML = list.length ? list.map(s => {
+    const u = ago(s.upd), br = brandOf(s), tier = tierOf(s.price, min, max);
     const rows = FUELS.filter(([k]) => s[k + '_prix'] != null)
-      .map(([k, n]) => `<tr><td>${n}${k === state.fuel ? ' ★' : ''}</td><td>${fmt(s[k + '_prix'])} €</td></tr>`).join('');
-    const sub = isRoute
-      ? `${title(s.ville)} · <span class="km">km ${Math.round(s.along)}</span> · ${s.dist < .15 ? 'sur la route' : 'à ' + dkm(s.dist) + ' km'}`
-      : `${title(s.ville)} · ${dkm(s.dist)} km`;
-    return `<li class="card${s.id === state.activeId ? ' active' : ''}" data-id="${s.id}">
-      <span class="rank">${i + 1}</span>
-      <div class="info"><b>${title(s.adresse)}</b><small>${sub}</small></div>
-      <div class="price"><strong style="color:${colorFor(s.price, min, max)}">${fmt(s.price)} €</strong>
-        <small class="${u && u.old ? 'stale' : ''}">${u ? u.t : ''}</small></div>
+      .map(([k, n]) => `<tr class="${k === state.fuel ? 'sel' : ''}"><td>${n}</td><td>${fmt(s[k + '_prix'])} €</td></tr>`).join('');
+    const where = isRoute
+      ? `<span class="tag km">km ${Math.round(s.along)}</span><span class="tag">${s.dist < .15 ? 'sur la route' : 'à ' + dkm(s.dist) + ' km'}</span>`
+      : `<span class="tag km">${dkm(s.dist)} km</span>`;
+    const d = (s.price - avg) * 100;
+    const delta = Math.abs(d) < 0.05 ? '' : `<small class="${d < 0 ? 't-good' : 't-bad'}">${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(1).replace('.', ',')} c vs moy.</small>`;
+    const title1 = br || title(s.adresse), addr = br ? `${title(s.adresse)}, ${title(s.ville)}` : title(s.ville);
+    return `<li class="card${s === best ? ' best' : ''}${s.id === state.activeId ? ' active' : ''}" data-id="${s.id}">
+      ${badge(br)}
+      <div class="info"><b>${title1}</b><span class="addr">${addr}</span>
+        <div class="meta">${s === best ? '<span class="tag best">Meilleur prix</span>' : ''}${where}${u && u.old ? `<span class="tag stale">${u.t}</span>` : ''}</div></div>
+      <div class="price"><strong class="t-${tier}">${fmt(s.price)}<i>€</i></strong>${delta}</div>
       <div class="detail"><table>${rows}</table>
-        ${s.horaires_automate_24_24 === 'Oui' ? '<small>Automate 24h/24</small><br>' : ''}
-        <a class="go" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Itinéraire'}</a></div>
+        <div class="note">${u ? 'Prix relevé ' + u.t : ''}${s.horaires_automate_24_24 === 'Oui' ? ' · Automate 24h/24' : ''}</div>
+        <a class="go" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : "Y aller"}</a></div>
     </li>`;
   }).join('') : `<li class="empty">${isRoute ? 'Aucune station sur ce trajet.<br>Élargissez la distance max.' : 'Aucune station dans ce rayon.<br>Essayez un rayon plus grand.'}</li>`;
 

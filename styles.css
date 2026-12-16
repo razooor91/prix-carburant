@@ -229,3 +229,11 @@ button,input,select{font-family:inherit}
 .carbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 12px 0}
 .carlbl{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;width:100%}
 .carbar .chip{flex:0 0 auto}
+
+/* suggestions d'adresses : collées sous le champ, au-dessus du panneau */
+.suggest{position:fixed;z-index:900;margin:0;border:1px solid var(--line);pointer-events:auto}
+.suggest li{padding:10px 12px;line-height:1.25;display:flex;flex-direction:column;gap:1px}
+.suggest li b{font-weight:600;font-size:15px}
+.suggest li small{font-size:12.5px}
+
+.suggest li{padding:9px 12px;border-bottom:1px solid var(--line)}.suggest li:last-child{border-bottom:0}

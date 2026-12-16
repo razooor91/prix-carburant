@@ -559,6 +559,10 @@ $('#locate').onclick = () => { if (state.mode !== 'near') setMode('near'); locat
 /* ---------- Auto-complétion (partagée) ---------- */
 const sug = $('#suggest');
 let st;
+function placeSuggest(input) {   // liste collée sous le champ, au-dessus de tout, et jamais plus haute que l'écran visible
+  const r = input.getBoundingClientRect(), vh = (window.visualViewport ? window.visualViewport.height : innerHeight);
+  Object.assign(sug.style, { top: Math.round(r.bottom + 4) + 'px', left: Math.round(r.left) + 'px', width: Math.round(r.width) + 'px', maxHeight: Math.max(120, vh - r.bottom - 16) + 'px' });
+}
 function attachSuggest(input, onPick) {
   input.addEventListener('input', () => {
     clearTimeout(st); input._picked = false;
@@ -566,9 +570,10 @@ function attachSuggest(input, onPick) {
     if (v.length < 3) { sug.hidden = true; return; }
     st = setTimeout(async () => {
       try {
-        const feats = await geoSearch(v, 5, true);
-        sug.innerHTML = feats.map((f, i) => `<li data-i="${i}">${esc(f.properties.label)}<br><small>${esc(f.properties.context)}</small></li>`).join('');
+        const seen = new Set(), feats = (await geoSearch(v, 8, true)).filter(f => { const k = f.properties.label + f.properties.context; return seen.has(k) ? false : (seen.add(k), true); }).slice(0, 5);
+        sug.innerHTML = feats.map((f, i) => `<li data-i="${i}"><b>${esc(f.properties.label)}</b><small>${esc(f.properties.context)}</small></li>`).join('');
         sug._f = feats; sug._cb = onPick; sug._in = input; sug.hidden = !feats.length;
+        placeSuggest(input);
       } catch { sug.hidden = true; }
     }, 250);
   });

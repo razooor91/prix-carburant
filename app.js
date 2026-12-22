@@ -340,9 +340,11 @@ function toggleFav(id) {
   if (state.mode === 'fav') { state.favList = state.favList.filter(x => isFav(x.id)); if (state.activeId === id) state.activeId = null; }
   render(false);
 }
+// coût « tout compris » : plein + carburant brûlé pour aller à la station et revenir
+const netOf = s => { const c = activeCar(), L = litres() || 40, conso = (c && c.conso) || 6.5, off = state.mode === 'route' ? s.dist * 2 : s.dist * 2; return s.price * (L + off * conso / 100); };
 function sorted() {
   const a = [...cur()], by = state.mode === 'route' ? 'along' : 'dist';
-  a.sort(state.sort === 'price' ? (x, y) => x.price - y.price || x[by] - y[by] : (x, y) => x[by] - y[by]);
+  a.sort(state.sort === 'net' ? (x, y) => netOf(x) - netOf(y) : state.sort === 'price' ? (x, y) => x.price - y.price || x[by] - y[by] : (x, y) => x[by] - y[by]);
   return a;
 }
 function tierOf(price, min, max) {
@@ -370,10 +372,12 @@ function render(fit) {
     ? `${label} · ${state.rt.a.label.split(',')[0]} → ${state.rt.b.label.split(',')[0]} · ${Math.round(state.rt.dist)} km · ${dur(state.rt.dur)}`
     : isFavs ? `${label} · vos stations favorites${state.favMissing ? ` · ${state.favMissing} sans ce carburant` : ''}`
     : `${label} · autour de ${state.center.label || 'ma position'} · ${state.radius} km`;
-  $('#sort').textContent = state.sort === 'price' ? '↑ Prix' : (isRoute ? '↑ Sur la route' : '↑ Distance');
+  $('#sort').textContent = state.sort === 'price' ? '↑ Prix' : state.sort === 'net' ? '💡 Malin' : (isRoute ? '↑ Sur la route' : '↑ Distance');
   const prices = all.map(s => s.price), min = Math.min(...prices), max = Math.max(...prices);
   const byPrice = [...all].sort((a, b) => a.price - b.price), best = byPrice[0];
 
+  const netBest = all.reduce((m, s) => netOf(s) < netOf(m) ? s : m, all[0] || {});
+  state.lastAvg = prices.reduce((x, y) => x + y, 0) / (prices.length || 1);
   const avg = prices.reduce((x, y) => x + y, 0) / (prices.length || 1);
   const stats = $('#stats'), saving = $('#saving');
   if (all.length > 1) {
@@ -404,7 +408,8 @@ function render(fit) {
   });
 
   const view = s => {
-    const u = ago(s.upd), br = brandOf(s), tier = tierOf(s.price, min, max);
+    const u = ago(s.upd), br = brandOf(s), tier = tierOf(s.price, min, max), rk = rankOf.get(s.id), medal = rk < 3 && all.length > 3 ? ['🥇', '🥈', '🥉'][rk] + ' ' : '';
+    const isNet = s.id === netBest.id && netBest.id !== best.id;
     const where = isRoute
       ? `<span class="tag km">km ${Math.round(s.along)}</span><span class="tag">${s.dist < .15 ? 'sur la route' : 'à ' + dkm(s.dist) + ' km'}</span>`
       : `<span class="tag km">${dkm(s.dist)} km</span>`;
@@ -416,10 +421,10 @@ function render(fit) {
     }
     if (isFavs) delta += tr ? `<small class="${tr.delta <= 0 ? 't-good' : 't-bad'}">${tr.delta <= 0 ? '↓' : '↑'} ${Math.abs(tr.delta).toFixed(1).replace('.', ',')} c en ${tr.days} j</small>` : '<small class="muted">suivi depuis aujourd’hui</small>';
     const head = `${badge(br)}
-      <div class="info"><b>${isFav(s.id) ? '<span class="fstar">★</span> ' : ''}${br || title(s.adresse)}</b><span class="addr">${br ? `${title(s.adresse)}, ${title(s.ville)}` : title(s.ville)}</span>
-        <div class="meta">${s === best ? '<span class="tag best">Meilleur prix</span>' : ''}${where}${u && u.old ? `<span class="tag stale">${u.t}</span>` : ''}</div></div>
+      <div class="info"><b>${medal}${isFav(s.id) ? '<span class="fstar">★</span> ' : ''}${br || title(s.adresse)}</b><span class="addr">${br ? `${title(s.adresse)}, ${title(s.ville)}` : title(s.ville)}</span>
+        <div class="meta">${s === best ? '<span class="tag best">Meilleur prix</span>' : ''}${isNet ? '<span class="tag net">💡 Meilleur choix</span>' : ''}${where}${state.sort === 'net' ? `<span class="tag">≈ ${eur2(netOf(s))} € tout compris</span>` : ''}${u && u.old ? `<span class="tag stale">${u.t}</span>` : ''}</div></div>
       <div class="price"><strong class="t-${tier}">${fmt(s.price)}<i>€</i></strong>${delta}</div>`;
-    const go = `<div class="actions"><button class="favstar${isFav(s.id) ? ' on' : ''}" data-fav="${s.id}" aria-label="Favori" title="${isFav(s.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${isFav(s.id) ? '★' : '☆'}</button><a class="go" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Y aller'}</a></div>`;
+    const go = `<div class="actions"><button class="favstar${isFav(s.id) ? ' on' : ''}" data-fav="${s.id}" aria-label="Favori" title="${isFav(s.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${isFav(s.id) ? '★' : '☆'}</button><a class="go" data-go="${s.id}" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Y aller'}</a></div>`;
     return { u, head, go };
   };
   $('#list').innerHTML = list.length ? list.map(s => {
@@ -657,7 +662,7 @@ $('#radius').value = state.radius;
 $('#radius').onchange = e => { state.radius = +e.target.value; store.set('radius', state.radius); load(); };
 $('#corridor').value = state.corridor;
 $('#corridor').onchange = e => { state.corridor = +e.target.value; store.set('corridor', state.corridor); applyCorridor(false); };
-$('#sort').onclick = () => { state.sort = state.sort === 'price' ? 'pos' : 'price'; store.set('sort', state.sort); render(false); };
+$('#sort').onclick = () => { state.sort = state.sort === 'price' ? 'net' : state.sort === 'net' ? 'pos' : 'price'; if (state.sort === 'net') toast('💡 Malin : prix du plein + trajet pour y aller');  store.set('sort', state.sort); render(false); };
 
 map.on('dragend', () => {
   if (state.mode !== 'near') return;
@@ -780,3 +785,31 @@ $('#tkOff').onclick = () => {
 };
 tm.addEventListener('click', e => { if (e.target === tm) tm.hidden = true; });
 tm.addEventListener('click', e => { if (e.target === tm) tm.hidden = true; });
+
+
+/* ---------- Petit jeu : économies cumulées, niveaux, confettis ---------- */
+const LEVELS = [[0, 'Apprenti pompiste'], [5, 'Chasseur de centimes'], [20, 'Radar à bons plans'], [50, 'Stratège du plein'], [120, 'Roi du litre']];
+state.score = store.get('score', { eur: 0, n: 0, last: null });
+const lvlOf = e => { let i = 0; LEVELS.forEach((l, k) => { if (e >= l[0]) i = k; }); return i; };
+function renderScore() {
+  const el = $('#score'), s = state.score, i = lvlOf(s.eur), nxt = LEVELS[i + 1];
+  el.hidden = !s.n;
+  if (!s.n) return;
+  el.innerHTML = `🏆 <b>${eur2(s.eur)} €</b> économisés · ${LEVELS[i][1]}${nxt ? `<span class="bar"><i style="width:${Math.min(100, (s.eur - LEVELS[i][0]) / (nxt[0] - LEVELS[i][0]) * 100)}%"></i></span>` : ''}`;
+}
+function confetti() {
+  const c = document.createElement('div'); c.className = 'confetti';
+  c.innerHTML = Array.from({ length: 26 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:hsl(${i * 40},85%,55%);animation-delay:${Math.random() * .25}s;--dx:${(Math.random() - .5) * 120}px"></i>`).join('');
+  document.body.appendChild(c); setTimeout(() => c.remove(), 1800);
+}
+document.addEventListener('click', e => {
+  const g = e.target.closest('[data-go]'); if (!g) return;
+  const s = cur().find(x => String(x.id) === g.dataset.go); if (!s || state.lastAvg == null) return;
+  const gain = Math.max(0, (state.lastAvg - s.price) * (litres() || 40));
+  const prev = lvlOf(state.score.eur);
+  state.score.eur += gain; state.score.n++; store.set('score', state.score);
+  renderScore(); confetti(); navigator.vibrate && navigator.vibrate(15);
+  toast(gain >= .05 ? `🎉 +${eur2(gain)} € économisés vs la moyenne !` : 'Bonne route !');
+  if (lvlOf(state.score.eur) > prev) setTimeout(() => toast(`🏅 Nouveau niveau : ${LEVELS[lvlOf(state.score.eur)][1]} !`), 2200);
+});
+renderScore();

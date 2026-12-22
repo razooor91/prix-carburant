@@ -52,6 +52,8 @@ const state = {
   A: store.get('A', null), B: store.get('B', null),
   cars: store.get('cars', []),              // jusqu'à 2 véhicules : {name,brand,model,ver,fuel,conso,wltp,cap,capEst,level,manual}
   car: store.get('car', 0),                 // véhicule actif
+  alerts: store.get('alerts', {}),          // alertes baisse de prix { idStation: {fuel, ref} }
+  alertLog: store.get('alertlog', []),
   favs: store.get('favs', {}),              // stations favorites { id: {id, adresse, ville, lat, lon} }
   hist: store.get('hist', {}),              // historique local des prix { id: [{d:'AAAA-MM-JJ', gazole:..}] }
   favList: [], follow: false, paused: false
@@ -331,7 +333,7 @@ async function loadFavs() {
 }
 function toggleFav(id) {
   const s = cur().find(x => x.id === id) || state.favList.find(x => x.id === id);
-  if (isFav(id)) { delete state.favs[id]; toast('Station retirée des favoris'); }
+  if (isFav(id)) { delete state.favs[id]; delete state.alerts[id]; store.set('alerts', state.alerts); toast('Station retirée des favoris'); }
   else if (s) {
     state.favs[id] = { id, adresse: s.adresse, ville: s.ville, lat: s.geom.lat, lon: s.geom.lon };
     recordHist([s]); toast('Station ajoutée aux favoris ★');
@@ -424,7 +426,7 @@ function render(fit) {
       <div class="info"><b>${medal}${isFav(s.id) ? '<span class="fstar">★</span> ' : ''}${br || title(s.adresse)}</b><span class="addr">${br ? `${title(s.adresse)}, ${title(s.ville)}` : title(s.ville)}</span>
         <div class="meta">${s === best ? '<span class="tag best">Meilleur prix</span>' : ''}${isNet ? '<span class="tag net">💡 Meilleur choix</span>' : ''}${where}${state.sort === 'net' ? `<span class="tag">≈ ${eur2(netOf(s))} € tout compris</span>` : ''}${u && u.old ? `<span class="tag stale">${u.t}</span>` : ''}</div></div>
       <div class="price"><strong class="t-${tier}">${fmt(s.price)}<i>€</i></strong>${delta}</div>`;
-    const go = `<div class="actions"><button class="favstar${isFav(s.id) ? ' on' : ''}" data-fav="${s.id}" aria-label="Favori" title="${isFav(s.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${isFav(s.id) ? '★' : '☆'}</button><a class="go" data-go="${s.id}" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Y aller'}</a></div>`;
+    const go = `<div class="actions"><button class="favstar${isFav(s.id) ? ' on' : ''}" data-fav="${s.id}" aria-label="Favori" title="${isFav(s.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${isFav(s.id) ? '★' : '☆'}</button>${isFav(s.id) ? `<button class="favstar bell${state.alerts[s.id] ? ' on' : ''}" data-bell="${s.id}" aria-label="Alerte baisse de prix" title="Alerte baisse de prix">${state.alerts[s.id] ? '🔔' : '🔕'}</button>` : ''}<a class="go" data-go="${s.id}" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Y aller'}</a></div>`;
     return { u, head, go };
   };
   $('#list').innerHTML = list.length ? list.map(s => {
@@ -482,9 +484,11 @@ function select(id, fromMap) {
 }
 $('#pinCard').addEventListener('click', e => {
   if (e.target.closest('.x')) return closeCard();
+  const bl = e.target.closest('[data-bell]'); if (bl) return toggleBell(+bl.dataset.bell);
   const f = e.target.closest('[data-fav]'); if (f) toggleFav(+f.dataset.fav);
 });
 $('#list').addEventListener('click', e => {
+  const bl = e.target.closest('[data-bell]'); if (bl) return toggleBell(+bl.dataset.bell);
   const f = e.target.closest('[data-fav]'); if (f) return toggleFav(+f.dataset.fav);
   if (e.target.closest('a')) return;
   const c = e.target.closest('.card'); if (c) select(+c.dataset.id);
@@ -813,3 +817,54 @@ document.addEventListener('click', e => {
   if (lvlOf(state.score.eur) > prev) setTimeout(() => toast(`🏅 Nouveau niveau : ${LEVELS[lvlOf(state.score.eur)][1]} !`), 2200);
 });
 renderScore();
+
+
+/* ---------- Alertes baisse de prix (stations favorites) ----------
+   Pas de serveur : la vérification se fait à l'ouverture de l'app, au retour sur l'app, puis toutes les 15 min tant qu'elle est ouverte. */
+function toggleBell(id) {
+  if (state.alerts[id]) { delete state.alerts[id]; store.set('alerts', state.alerts); toast('Alerte désactivée'); return render(false); }
+  const s = cur().find(x => x.id === id) || state.favList.find(x => x.id === id);
+  if (!s) return;
+  state.alerts[id] = { fuel: state.fuel, ref: s.price };
+  store.set('alerts', state.alerts);
+  toast(`🔔 Je vous préviens si le ${fuelLabel()} baisse sous ${fmt(s.price)} €`);
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  render(false);
+}
+function renderAlerts() {
+  const el = $('#alerts');
+  el.hidden = !state.alertLog.length;
+  el.innerHTML = state.alertLog.map((x, i) => `<div class="alert"><span>🔔 <b>${esc(x.name)}</b> · ${esc(x.fuel)} <b>${fmt(x.price)} €</b> <em>−${(x.drop * 100).toFixed(1).replace('.', ',')} c</em></span><button data-ax="${i}" aria-label="Fermer">×</button></div>`).join('');
+}
+$('#alerts').addEventListener('click', e => {
+  const b = e.target.closest('[data-ax]'); if (!b) return;
+  state.alertLog.splice(+b.dataset.ax, 1); store.set('alertlog', state.alertLog); renderAlerts();
+});
+let checking = false;
+async function checkAlerts() {
+  const ids = Object.keys(state.alerts);
+  if (!ids.length || checking) return;
+  checking = true;
+  try {
+    const p = new URLSearchParams({ select: FIELDS, limit: 100, where: ids.slice(0, 100).map(i => `id=${+i}`).join(' or ') });
+    const rows = (await getJSON(`${API}records?${p}`, { tries: 2, timeout: 12000 })).results;
+    recordHist(rows);
+    rows.forEach(s => {
+      const al = state.alerts[s.id], np = al && s[al.fuel + '_prix'];
+      if (np == null) return;
+      if (al.ref - np >= 0.0095) {
+        const name = brandOf(s) || state.favs[s.id]?.ville || title(s.ville), fl = (FUELS.find(f => f[0] === al.fuel) || [])[1] || al.fuel;
+        state.alertLog.unshift({ name, fuel: fl, price: np, drop: al.ref - np, t: Date.now() });
+        state.alertLog = state.alertLog.slice(0, 5);
+        try { if ('Notification' in window && Notification.permission === 'granted') new Notification('Gazolinao : baisse de prix', { body: `${name} · ${fl} ${fmt(np)} €`, icon: 'icons/icon-192.png' }); } catch {}
+        toast(`🔔 ${name} : ${fl} a baissé à ${fmt(np)} €`);
+      }
+      al.ref = np;
+    });
+    store.set('alerts', state.alerts); store.set('alertlog', state.alertLog); renderAlerts();
+  } catch {} finally { checking = false; }
+}
+renderAlerts();
+setTimeout(checkAlerts, 2500);
+setInterval(checkAlerts, 15 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAlerts(); });

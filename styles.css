@@ -245,3 +245,8 @@ button,input,select{font-family:inherit}
 .confetti{position:fixed;inset:0;pointer-events:none;z-index:1200;overflow:hidden}
 .confetti i{position:absolute;top:-12px;width:9px;height:14px;border-radius:2px;animation:fall 1.5s ease-in forwards}
 @keyframes fall{to{transform:translate(var(--dx),105vh) rotate(720deg);opacity:.9}}
+
+.alerts{margin:10px 12px 0;display:grid;gap:6px}
+.alert{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border-radius:14px;background:#dcfce7;color:#14532d;font-size:14px}
+.alert em{font-style:normal;font-weight:700}
+.alert button{border:0;background:transparent;font-size:20px;color:inherit;padding:0 4px}

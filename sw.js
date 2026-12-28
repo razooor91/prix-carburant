@@ -1,4 +1,4 @@
-const VERSION = 'v18';
+const VERSION = 'v19';
 const SHELL = `shell-${VERSION}`, DATA = `data-${VERSION}`;
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
@@ -24,7 +24,8 @@ self.addEventListener('fetch', e => {
       if (r.ok) { const copy = r.clone(); caches.open(DATA).then(c => c.put(req, copy)); }
       return r;
     }).catch(() => caches.match(req)));
-  } else if (url.origin === location.origin) {               // coque : cache d'abord
-    e.respondWith(caches.match(req, {ignoreSearch: true}).then(r => r || fetch(req)));
+  } else if (url.origin === location.origin) {               // coque : réseau d'abord, cache hors-ligne
+    e.respondWith(fetch(req).then(r => { if (r.ok) { const c = r.clone(); caches.open(SHELL).then(x => x.put(req, c)); } return r; })   // réseau d'abord : les mises à jour apparaissent tout de suite
+      .catch(() => caches.match(req, {ignoreSearch: true})));
   }
 });

@@ -856,7 +856,7 @@ async function checkAlerts() {
         const name = brandOf(s) || state.favs[s.id]?.ville || title(s.ville), fl = (FUELS.find(f => f[0] === al.fuel) || [])[1] || al.fuel;
         state.alertLog.unshift({ name, fuel: fl, price: np, drop: al.ref - np, t: Date.now() });
         state.alertLog = state.alertLog.slice(0, 5);
-        try { if ('Notification' in window && Notification.permission === 'granted') new Notification('Gazolinao : baisse de prix', { body: `${name} · ${fl} ${fmt(np)} €`, icon: 'icons/icon-192.png' }); } catch {}
+        try { if ('Notification' in window && Notification.permission === 'granted') new Notification('Gazolina : baisse de prix', { body: `${name} · ${fl} ${fmt(np)} €`, icon: 'icons/icon-192.png' }); } catch {}
         toast(`🔔 ${name} : ${fl} a baissé à ${fmt(np)} €`);
       }
       al.ref = np;

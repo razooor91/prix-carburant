@@ -252,3 +252,23 @@ button,input,select{font-family:inherit}
 .alert{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border-radius:14px;background:#dcfce7;color:#14532d;font-size:14px}
 .alert em{font-style:normal;font-weight:700}
 .alert button{border:0;background:transparent;font-size:20px;color:inherit;padding:0 4px}
+
+/* panneau plus compact : la liste remonte */
+.stats{margin:0 16px 6px;gap:5px}
+.stat{padding:4px 9px;border-radius:10px;display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+.stat small{font-size:9.5px}.stat b{font-size:14px}
+.carbar{margin:0 16px 6px;gap:6px}
+.carlbl{display:none}
+.carbar .chip{padding:5px 12px;font-size:13px;min-height:0;height:auto}
+.carbar .tankbtn{background:transparent;border:1.5px dashed var(--line);color:var(--muted);box-shadow:none}
+.trip{margin:0 16px 8px;padding:9px 12px;font-size:13px}
+.tripc{margin-top:6px}.tripc span{padding:5px}.tripc b{font-size:15px}
+.saving{padding:5px 12px}
+.alerts{margin:0 16px 6px}
+.score{margin:10px 16px 14px;font-size:12.5px;padding:8px 12px}
+.bigstar{font-size:44px;line-height:1;color:var(--muted)}
+.empty .go-btn{margin-top:16px;width:100%}
+
+.stat{display:block;padding:5px 10px}
+.stat b{font-size:15px}
+.empty{padding:10px 20px 18px}.bigstar{font-size:34px}.empty .go-btn{margin-top:10px}

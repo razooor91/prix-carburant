@@ -310,7 +310,7 @@ function spark(pts) {
 }
 async function loadFavs() {
   const ids = Object.keys(state.favs);
-  if (!ids.length) { state.favList = []; render(true); return; }
+  if (!ids.length) { state.favList = []; state.activeId = null; map.setView([state.center.lat, state.center.lon], 12); render(false); return; }
   skeleton('Chargement…');
   const f = state.fuel;
   let rows;
@@ -378,6 +378,11 @@ function render(fit) {
   const prices = all.map(s => s.price), min = Math.min(...prices), max = Math.max(...prices);
   const byPrice = [...all].sort((a, b) => a.price - b.price), best = byPrice[0];
 
+  let pauseId = null;   // trajet > 150 km : la moins chère vers le milieu du parcours
+  if (isRoute && state.rt.dist > 150) {
+    const mid = all.filter(s => s.along > state.rt.dist * .35 && s.along < state.rt.dist * .65).sort((x, y) => x.price - y.price)[0];
+    if (mid) pauseId = mid.id;
+  }
   const netBest = all.reduce((m, s) => netOf(s) < netOf(m) ? s : m, all[0] || {});
   state.lastAvg = prices.reduce((x, y) => x + y, 0) / (prices.length || 1);
   const avg = prices.reduce((x, y) => x + y, 0) / (prices.length || 1);
@@ -395,12 +400,20 @@ function render(fit) {
     if (car && car.conso) {
       const lt = state.rt.dist * car.conso / 100;
       trip.innerHTML = `<b>🚗 Coût du trajet</b> · ${Math.round(state.rt.dist)} km ≈ ${lt.toFixed(1).replace('.', ',')} L (${car.conso.toString().replace('.', ',')} L/100)<div class="tripc"><span><small>au meilleur prix</small><b>${eur2(lt * min)} €</b></span><span><small>au prix moyen</small><b>${eur2(lt * avg)} €</b></span><span><small>économie</small><b class="t-good">${eur2(lt * (avg - min))} €</b></span></div>`;
-    } else trip.innerHTML = '<b>🚗 Coût du trajet</b> · <a href="#" id="tripAdd">ajoutez votre véhicule</a> pour estimer le coût de ce trajet.';
+    } else trip.hidden = true;   // sans véhicule, le bouton « Ajouter mon véhicule » suffit
   } else trip.hidden = true;
+  $('#carbar').hidden = isFavs && !all.length;
 
   markers.clearLayers();
   const rankOf = new Map(byPrice.map((s, i) => [s.id, i]));
-  list.forEach(s => {
+  let pins = list;
+  if (isRoute && list.length > 40) {   // longs trajets : 3 moins chères par tronçon de 50 km seulement, pour garder la carte lisible
+    const seg = new Map();
+    byPrice.forEach(s => { const k = Math.floor(s.along / 50), g = seg.get(k) || seg.set(k, []).get(k); if (g.length < 3) g.push(s); });
+    const keep = new Set([...seg.values()].flat().map(s => s.id)); if (state.activeId) keep.add(state.activeId);
+    pins = list.filter(s => keep.has(s.id));
+  }
+  pins.forEach(s => {
     const isBest = s === best, rank = rankOf.get(s.id);
     const icon = L.divIcon({
       className: '', iconSize: [0, 0],
@@ -411,7 +424,7 @@ function render(fit) {
 
   const view = s => {
     const u = ago(s.upd), br = brandOf(s), tier = tierOf(s.price, min, max), rk = rankOf.get(s.id), medal = rk < 3 && all.length > 3 ? ['🥇', '🥈', '🥉'][rk] + ' ' : '';
-    const isNet = s.id === netBest.id && netBest.id !== best.id;
+    const isNet = s.id === netBest.id && netBest.id !== best.id, isPause = pauseId === s.id;
     const where = isRoute
       ? `<span class="tag km">km ${Math.round(s.along)}</span><span class="tag">${s.dist < .15 ? 'sur la route' : 'à ' + dkm(s.dist) + ' km'}</span>`
       : `<span class="tag km">${dkm(s.dist)} km</span>`;
@@ -424,7 +437,7 @@ function render(fit) {
     if (isFavs) delta += tr ? `<small class="${tr.delta <= 0 ? 't-good' : 't-bad'}">${tr.delta <= 0 ? '↓' : '↑'} ${Math.abs(tr.delta).toFixed(1).replace('.', ',')} c en ${tr.days} j</small>` : '<small class="muted">suivi depuis aujourd’hui</small>';
     const head = `${badge(br)}
       <div class="info"><b>${medal}${isFav(s.id) ? '<span class="fstar">★</span> ' : ''}${br || title(s.adresse)}</b><span class="addr">${br ? `${title(s.adresse)}, ${title(s.ville)}` : title(s.ville)}</span>
-        <div class="meta">${s === best ? '<span class="tag best">Meilleur prix</span>' : ''}${isNet ? '<span class="tag net">💡 Meilleur choix</span>' : ''}${where}${state.sort === 'net' ? `<span class="tag">≈ ${eur2(netOf(s))} € tout compris</span>` : ''}${u && u.old ? `<span class="tag stale">${u.t}</span>` : ''}</div></div>
+        <div class="meta">${s === best ? '<span class="tag best">Meilleur prix</span>' : ''}${isPause ? '<span class="tag net">⏸ Pause conseillée</span>' : ''}${isNet ? '<span class="tag net">💡 Meilleur choix</span>' : ''}${where}${state.sort === 'net' ? `<span class="tag">≈ ${eur2(netOf(s))} € tout compris</span>` : ''}${u && u.old ? `<span class="tag stale">${u.t}</span>` : ''}</div></div>
       <div class="price"><strong class="t-${tier}">${fmt(s.price)}<i>€</i></strong>${delta}</div>`;
     const go = `<div class="actions"><button class="favstar${isFav(s.id) ? ' on' : ''}" data-fav="${s.id}" aria-label="Favori" title="${isFav(s.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${isFav(s.id) ? '★' : '☆'}</button>${isFav(s.id) ? `<button class="favstar bell${state.alerts[s.id] ? ' on' : ''}" data-bell="${s.id}" aria-label="Alerte baisse de prix" title="Alerte baisse de prix">${state.alerts[s.id] ? '🔔' : '🔕'}</button>` : ''}<a class="go" data-go="${s.id}" href="${dirLink(s)}" target="_blank" rel="noopener">${isRoute ? 'Passer par cette station' : 'Y aller'}</a></div>`;
     return { u, head, go };
@@ -439,7 +452,7 @@ function render(fit) {
         ${(() => { const t = trendOf(s); return t ? `<div class="trend">${spark(t.pts)}<span>Évolution sur ${t.days} j (relevés de cet appareil)</span></div>` : ''; })()}
         <div class="note">${u ? 'Prix relevé ' + u.t : ''}${s.horaires_automate_24_24 === 'Oui' ? ' · Automate 24h/24' : ''}</div>${go}</div>
     </li>`;
-  }).join('') : `<li class="empty">${isFavs ? 'Aucun favori pour l’instant.<br>Ouvrez une station et touchez ☆ pour l’ajouter :<br>vous suivrez son prix ici.' : isRoute ? 'Aucune station sur ce trajet.<br>Élargissez la distance max.' : 'Aucune station dans ce rayon.<br>Essayez un rayon plus grand.'}</li>`;
+  }).join('') : `<li class="empty">${isFavs ? '<div class="bigstar">☆</div><b>Aucune station favorite</b><br>Touchez ☆ sur une station pour suivre son prix et activer une alerte 🔔.<br><button class="go-btn" id="favBrowse" type="button">Voir les stations autour de moi</button>' : isRoute ? 'Aucune station sur ce trajet.<br>Élargissez la distance max.' : 'Aucune station dans ce rayon.<br>Essayez un rayon plus grand.'}</li>`;
 
   // fiche flottante de la station touchée sur la carte (visible même panneau replié)
   const pc = $('#pinCard'), sel = list.find(x => x.id === state.activeId);
@@ -635,8 +648,8 @@ let renderChips = function () {
     + `<button class="chip favbtn" id="favBtn" aria-label="Définir comme carburant prioritaire" title="Définir ce carburant comme prioritaire">${state.fav === state.fuel ? '★ Prioritaire' : '☆ Prioritaire'}</button>`;
 }
 function renderCars() {
-  $('#carbar').innerHTML = '<span class="carlbl">Mon véhicule</span>'     + state.cars.map((c, i) => `<button class="chip carchip${i === state.car ? ' on' : ''}" data-car="${i}" title="${i === state.car ? 'Modifier ce véhicule' : 'Utiliser ce véhicule'}">🚗 ${esc(c.name)}${i === state.car && litres() ? ' · ' + litres() + ' L' : ''}</button>`).join('')
-    + (state.cars.length < 2 ? `<button class="chip tankbtn" id="tankBtn" title="Ajouter un véhicule">🚗 ${state.cars.length ? '＋ 2ᵉ véhicule' : '＋ Ajouter mon véhicule'}</button>` : '');
+  $('#carbar').innerHTML = state.cars.map((c, i) => `<button class="chip carchip${i === state.car ? ' on' : ''}" data-car="${i}" title="${i === state.car ? 'Modifier ce véhicule' : 'Utiliser ce véhicule'}">🚗 ${esc(c.name)}${i === state.car && litres() ? ' · ' + litres() + ' L' : ''}</button>`).join('')
+    + (state.cars.length < 2 ? `<button class="chip tankbtn" id="tankBtn" title="Ajouter un véhicule">🚗 ${state.cars.length ? '＋ 2ᵉ véhicule' : '＋ Ajouter mon véhicule (coût du plein)'}</button>` : '');
 }
 const _rc = renderChips; renderChips = function () { _rc(); renderCars(); };
 renderChips();
@@ -868,3 +881,5 @@ renderAlerts();
 setTimeout(checkAlerts, 2500);
 setInterval(checkAlerts, 15 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAlerts(); });
+
+$('#list').addEventListener('click', e => { if (e.target.closest('#favBrowse')) setMode('near'); });

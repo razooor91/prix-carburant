@@ -272,3 +272,20 @@ button,input,select{font-family:inherit}
 .stat{display:block;padding:5px 10px}
 .stat b{font-size:15px}
 .empty{padding:10px 20px 18px}.bigstar{font-size:34px}.empty .go-btn{margin-top:10px}
+
+/* filtres, tirer pour actualiser, accueil */
+.ctrl{position:relative}
+.fpop{position:absolute;right:0;top:calc(100% + 6px);z-index:50;min-width:250px;background:var(--card);border-radius:16px;box-shadow:var(--shadow);padding:8px 14px;border:1px solid var(--line)}
+.frow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;font-size:14px;font-weight:600}
+.frow:has(select[hidden]){display:none}
+.frow select{background:var(--bg);color:var(--fg);border:0;border-radius:999px;padding:7px 10px;font-size:14px;font-weight:600}
+.frow .pill{background:var(--bg);box-shadow:none}
+.ptr{height:0;overflow:hidden;text-align:center;font-size:22px;color:var(--muted);opacity:0;transition:height .2s}
+.ptr.ready{color:var(--good)}.ptr.spin{animation:none}.ptr.spin::before{content:"";}
+.ptr.spin{animation:rot 1s linear infinite;transform-origin:50% 19px}
+@keyframes rot{to{transform:rotate(360deg)}}
+.onbfuels{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 16px}
+.onbfuels .chip.on{background:var(--fg);color:var(--bg)}
+.favstar.pop{animation:starpop .35s}
+@keyframes starpop{40%{transform:scale(1.35) rotate(-10deg)}}
+.frow span{white-space:nowrap}.fpop{min-width:280px}

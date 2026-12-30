@@ -51,17 +51,18 @@
       <small id="where"></small>
     </div>
     <div class="ctrl">
-      <select id="corridor" aria-label="Distance max de la route" hidden>
-        <option value="1">≤ 1 km</option><option value="3">≤ 3 km</option><option value="5">≤ 5 km</option><option value="10">≤ 10 km</option>
-      </select>
-      <select id="radius" aria-label="Rayon">
-        <option value="3">3 km</option><option value="5">5 km</option>
-        <option value="10">10 km</option><option value="20">20 km</option><option value="40">40 km</option>
-      </select>
-      <button id="sort" class="pill" type="button">Prix</button>
+      <button id="fbtn" class="pill" type="button" aria-haspopup="true" aria-expanded="false">⚙ Filtres</button>
+      <div id="fpop" class="fpop" hidden>
+        <div class="frow"><span>Distance max de la route</span><select id="corridor" aria-label="Distance max de la route" hidden>
+          <option value="1">≤ 1 km</option><option value="3">≤ 3 km</option><option value="5">≤ 5 km</option><option value="10">≤ 10 km</option></select></div>
+        <div class="frow"><span>Rayon de recherche</span><select id="radius" aria-label="Rayon">
+          <option value="3">3 km</option><option value="5">5 km</option><option value="10">10 km</option><option value="20">20 km</option><option value="40">40 km</option></select></div>
+        <div class="frow"><span>Trier par</span><button id="sort" class="pill" type="button">Prix</button></div>
+      </div>
     </div>
   </div>
   <div class="scroll">
+    <div id="ptr" class="ptr" aria-hidden="true">↻</div>
     <div id="alerts" class="alerts" hidden></div>
     <div id="stats" class="stats" hidden></div>
     <div id="carbar" class="carbar"></div>
@@ -97,6 +98,7 @@
   <div class="modal-actions"><button id="tkOff" class="pill" type="button">Supprimer</button><button id="tkSave" class="go-btn" type="button">Enregistrer</button></div>
 </div></div>
 <ul id="suggest" class="suggest" hidden></ul>
+<div id="onb" class="modal" hidden><div class="modal-card"><div id="onbBody"></div></div></div>
 <div id="pinCard" class="pincard" hidden></div>
 <div id="toast" class="toast" hidden></div>
 <script src="vendor/leaflet.js"></script>

@@ -336,11 +336,12 @@ function toggleFav(id) {
   if (isFav(id)) { delete state.favs[id]; delete state.alerts[id]; store.set('alerts', state.alerts); toast('Station retirée des favoris'); }
   else if (s) {
     state.favs[id] = { id, adresse: s.adresse, ville: s.ville, lat: s.geom.lat, lon: s.geom.lon };
-    recordHist([s]); toast('Station ajoutée aux favoris ★');
+    recordHist([s]); toast('Station ajoutée aux favoris ★ · touchez 🔕 pour être alerté');
   }
-  store.set('favs', state.favs);
+  store.set('favs', state.favs); navigator.vibrate && navigator.vibrate(10);
   if (state.mode === 'fav') { state.favList = state.favList.filter(x => isFav(x.id)); if (state.activeId === id) state.activeId = null; }
   render(false);
+  document.querySelectorAll(`[data-fav="${id}"]`).forEach(b => b.classList.add('pop'));
 }
 // coût « tout compris » : plein + carburant brûlé pour aller à la station et revenir
 const netOf = s => { const c = activeCar(), L = litres() || 40, conso = (c && c.conso) || 6.5, off = state.mode === 'route' ? s.dist * 2 : s.dist * 2; return s.price * (L + off * conso / 100); };
@@ -374,6 +375,7 @@ function render(fit) {
     ? `${label} · ${state.rt.a.label.split(',')[0]} → ${state.rt.b.label.split(',')[0]} · ${Math.round(state.rt.dist)} km · ${dur(state.rt.dur)}`
     : isFavs ? `${label} · vos stations favorites${state.favMissing ? ` · ${state.favMissing} sans ce carburant` : ''}`
     : `${label} · autour de ${state.center.label || 'ma position'} · ${state.radius} km`;
+  $('#fbtn').textContent = `⚙ ${isRoute ? '≤ ' + state.corridor : isFavs ? '' : state.radius} ${isFavs ? '' : 'km · '}${state.sort === 'price' ? 'Prix' : state.sort === 'net' ? 'Malin' : isRoute ? 'Sur la route' : 'Distance'}`.replace('  ', ' ');
   $('#sort').textContent = state.sort === 'price' ? '↑ Prix' : state.sort === 'net' ? '💡 Malin' : (isRoute ? '↑ Sur la route' : '↑ Distance');
   const prices = all.map(s => s.price), min = Math.min(...prices), max = Math.max(...prices);
   const byPrice = [...all].sort((a, b) => a.price - b.price), best = byPrice[0];
@@ -883,3 +885,54 @@ setInterval(checkAlerts, 15 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAlerts(); });
 
 $('#list').addEventListener('click', e => { if (e.target.closest('#favBrowse')) setMode('near'); });
+
+
+/* ---------- Menu Filtres ---------- */
+const fpop = $('#fpop'), fbtn = $('#fbtn');
+fbtn.onclick = e => { e.stopPropagation(); fpop.hidden = !fpop.hidden; fbtn.setAttribute('aria-expanded', String(!fpop.hidden)); };
+document.addEventListener('click', e => { if (!fpop.hidden && !e.target.closest('.ctrl')) { fpop.hidden = true; fbtn.setAttribute('aria-expanded', 'false'); } });
+
+/* ---------- Tirer pour actualiser ---------- */
+(() => {
+  const sc = $('.scroll'), ptr = $('#ptr'); let y0 = null, dy = 0;
+  sc.addEventListener('touchstart', e => { y0 = sc.scrollTop <= 0 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  sc.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    dy = Math.max(0, Math.min(90, (e.touches[0].clientY - y0) * .5));
+    ptr.style.height = dy + 'px'; ptr.style.opacity = Math.min(1, dy / 50); ptr.classList.toggle('ready', dy > 45);
+  }, { passive: true });
+  sc.addEventListener('touchend', () => {
+    if (y0 == null) return; y0 = null;
+    const go = dy > 45; ptr.style.height = go ? '38px' : '0'; ptr.classList.toggle('spin', go);
+    if (go) {
+      (state.mode === 'near' ? load() : state.mode === 'fav' ? loadFavs() : Promise.resolve(applyCorridor(false)));
+      setTimeout(() => { ptr.classList.remove('spin', 'ready'); ptr.style.height = '0'; ptr.style.opacity = 0; toast('Prix actualisés'); }, 1400);
+    } else { ptr.style.opacity = 0; }
+  });
+})();
+
+/* ---------- Accueil au premier lancement ---------- */
+(() => {
+  if (store.get('onboarded', false) || qs.get('source') === 'pwa' && state.cars.length) return;
+  const box = $('#onb'), body = $('#onbBody'); let step = 0;
+  const steps = [
+    () => `<h3>👋 Bienvenue sur Gazolina</h3><p class="tk-note">Les carburants les moins chers autour de vous et sur votre trajet. Trois petites questions pour régler l'app.</p>
+      <label class="fld">Votre carburant habituel</label><div class="onbfuels">${FUELS.map(([k, n]) => `<button class="chip${k === state.fuel ? ' on' : ''}" data-f="${k}">${n}</button>`).join('')}</div>
+      <div class="modal-actions"><button class="go-btn" data-next>Continuer</button></div>`,
+    () => `<h3>🚗 Votre véhicule</h3><p class="tk-note">Pour calculer le coût d'un plein et d'un trajet. Vous pourrez l'ajouter plus tard.</p>
+      <div class="modal-actions"><button class="pill" data-next>Plus tard</button><button class="go-btn" data-car>Ajouter mon véhicule</button></div>`,
+    () => `<h3>📍 Votre position</h3><p class="tk-note">Pour afficher les stations les plus proches. Elle reste sur votre téléphone.</p>
+      <div class="modal-actions"><button class="pill" data-done>Non merci</button><button class="go-btn" data-loc>Autoriser la position</button></div>`
+  ];
+  const draw = () => { body.innerHTML = steps[step](); };
+  const finish = () => { store.set('onboarded', true); box.hidden = true; };
+  box.addEventListener('click', e => {
+    const f = e.target.closest('[data-f]');
+    if (f) { state.fuel = f.dataset.f; state.fav = state.fuel; store.set('fuel', state.fuel); store.set('fav', state.fav); renderChips(); load(); return draw(); }
+    if (e.target.closest('[data-next]')) { step++; return draw(); }
+    if (e.target.closest('[data-car]')) { finish(); return openCar(0); }
+    if (e.target.closest('[data-loc]')) { finish(); return locate(false); }
+    if (e.target.closest('[data-done]')) return finish();
+  });
+  draw(); box.hidden = false;
+})();
